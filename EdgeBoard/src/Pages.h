@@ -5,12 +5,7 @@
 
 static LGFX_Sprite canvas(&lcd);
 static Preview* preview;
-#if EDGE_ENGINEERING
-static bool demo;
-#else
-static constexpr bool demo=false;
-#endif
-static bool screenOK,cellEnabled,soundEnabled,recoverable,asleep;
+static bool demo,screenOK,cellEnabled,soundEnabled,recoverable,asleep;
 static RideCheckpoint pending;
 static Backlight light;
 static uint32_t activity,cellMv;
@@ -206,15 +201,14 @@ static void dashboard() {
     label(12,48,recorder.mounted()?String(fileCount)+" FIT":"未插卡",MUTED);
     if(!fileCount)label(160,122,"暂无骑行记录",WHITE,1);
     for(int i=0;i<4;i++)label(12,80+32*i,files[i]);
-    label(12,222,recoverable?"长按恢复未完成骑行":"长按查看下一组",MINT);
+    label(12,222,recoverable?"u  恢复未完成骑行":"h  下一组",MINT);
   }else if(page==DEVICE){
     label(12,51,info.paired?String(info.addr):"CSC  扫描中",MINT);
     label(12,84,"轮周长");segment::value(175,84,String(g_settings.wheelMm),"mm",21,148,MINT);
     label(12,117,"亮度");segment::value(175,117,String(light.pct),"%",21,148,MINT);
     label(12,150,String("提示音    ")+(soundEnabled?"开":"关"));
     if(cellEnabled){label(12,183,"电压");segment::value(175,183,String(cellMv),"mV",21,148,MINT);}else label(12,183,"电池        未启用");
-    label(12,218,"长按调节亮度",MUTED);
-    label(308,218,EDGE_ENGINEERING?"工程版":"v1.0 (17)",MINT,2);
+    label(12,218,"b 亮度    a 声音    x 解绑",MUTED);
   }else{
     if(g_portal.running()){
       label(160,61,"EdgeESP",MINT,1,&fonts::FreeSansBold12pt7b);
@@ -223,7 +217,7 @@ static void dashboard() {
       label(160,210,"校时  /  FIT + GPX",MUTED,1);
     }else{
       label(160,89,"Wi-Fi 已关闭",WHITE,1);
-      label(160,135,"空闲时长按开启",MINT,1);
+      label(160,135,"空闲时长按或发送 f",MINT,1);
       label(160,178,time(nullptr)>1700000000?"已校时":"时钟未同步",MUTED,1);
     }
   }

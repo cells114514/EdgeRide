@@ -66,7 +66,7 @@ private struct Plot:View {
         }.frame(height:245).background(Color(red:0.05,green:0.14,blue:0.17)).clipShape(RoundedRectangle(cornerRadius:16))
     }
 }
-struct NavigationViewPage:View {
+struct NavigationLab:View {
     @ObservedObject var link:Bridge
     @AppStorage("favoriteTarget") private var favorite=""
     @State private var from=0
@@ -169,7 +169,7 @@ struct NavigationViewPage:View {
         NavigationStack{
             ScrollView{
                 VStack(alignment:.leading,spacing:14){
-                    Label("珠海 · 离线导航",systemImage:"map").foregroundStyle(.mint)
+                    Label("珠海 · 离线试算",systemImage:"map").foregroundStyle(.mint)
                     if link.enhanced && link.metric(8)>=0 {
                         LabeledContent(link.metric(9)==1 ? "模拟导航" : link.metric(13)==1 ? "已偏航" : "码表剩余",value:String(format:"%.2f km",Double(link.metric(8))/1000))
                         if link.metric(13)==1 && link.metric(9)==0 {
@@ -202,7 +202,7 @@ struct NavigationViewPage:View {
                         Text("EdgeRide").tag(false)
                     }.pickerStyle(.segmented).onChange(of:useBRouter){_ in invalidate()}
                     if useBRouter {
-                        Text("骑行路线 · 路名由离线地图匹配，部分步道可能需要推行。").font(.footnote).foregroundStyle(.secondary)
+                        Text("Trekking · 离线试用　路名由本地地图匹配，步道可能需要推行。").font(.footnote).foregroundStyle(.secondary)
                     } else {preferences}
                     HStack{
                         Button("计算路线"){plan()}.buttonStyle(.borderedProminent)
@@ -243,7 +243,7 @@ struct NavigationViewPage:View {
                             Button("结束导航"){link.cancelRoute()}
                         }.buttonStyle(.bordered)
                     } else {Text("可离线预览。发送需连接支持导航的码表。")}
-                    Text("路线仅供参考。桥隧、岛屿及口岸的通行条件请以现场标志为准。").font(.footnote).foregroundStyle(.secondary)
+                    Text("测试路网 · 未实骑核验。请按现场标志通行。岛屿、桥隧及口岸可能不连通。").font(.footnote).foregroundStyle(.secondary)
                     Link("© OpenStreetMap contributors · ODbL",destination:URL(string:"https://www.openstreetmap.org/copyright")!)
                 }.padding()
                 .background(Color.clear.contentShape(Rectangle()).onTapGesture {searchFocused=false})
@@ -259,7 +259,7 @@ struct NavigationViewPage:View {
                     guard from < 0,let f else{return}
                     quality="起点精度 ±\(Int(ceil(f.horizontalAccuracy))) 米 · 计算时距定位 \(max(0,Int(-f.timestamp.timeIntervalSinceNow))) 秒"
                     guard (21.93...22.43).contains(f.coordinate.latitude),(113.06...113.69).contains(f.coordinate.longitude) else{
-                        info="当前位置在珠海离线地图范围外，请选择珠海地标起点。";return
+                        info="当前位置在珠海测试范围外，请选择珠海地标起点。";return
                     }
                     calculate(XY.gps(f.coordinate.latitude,f.coordinate.longitude),heading:f.speed>=1.5 ? f.course:nil)
                 }
@@ -395,10 +395,14 @@ struct StreetMap:View {
                             Text("自动").tag(0);Text("路口").tag(1);Text("广域").tag(2)
                         }.pickerStyle(.segmented).disabled(link.metric(10)==1)
                         Text(link.metric(15)==1 ? "正在写入 SD 卡…" : link.metric(7)==1 ? "SD 卡已挂载 · 空闲时缓存最近发送的路线":"未挂载 SD 卡").font(.footnote)
-                        Button("读取 SD 卡路线"){link.command("RECALL")}
-                            .buttonStyle(.bordered)
-                            .disabled(link.metric(7)==0 || link.transferring || link.recording || link.metric(15)==1)
-                    } else {Text("连接码表后可设置地图视图或读取 SD 卡路线。").foregroundStyle(.secondary)}
+                        HStack{
+                            Button("读取 SD 路线"){link.command("RECALL")}.disabled(link.metric(7)==0)
+                            Button(link.metric(9)==1 ? "结束模拟":"模拟珠海骑行"){
+                                if link.metric(9)==1 {link.cancelRoute()} else {link.command("PLAY")}
+                            }
+                        }.buttonStyle(.bordered).disabled(link.transferring || link.recording || link.metric(15)==1)
+                        Text("模拟会替换当前屏幕路线，不写入骑行记录。可从 SD 卡重新载入上次缓存。").font(.footnote).foregroundStyle(.secondary)
+                    } else {Text("连接新版码表后可设置视图、读取路线或模拟导航。").foregroundStyle(.secondary)}
                 }.padding()
             }.navigationTitle("离线地图")
         }

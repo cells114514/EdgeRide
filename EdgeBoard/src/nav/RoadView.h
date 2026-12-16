@@ -1,8 +1,6 @@
 #pragma once
 #include "link/NavTransfer.h"
-#if EDGE_ENGINEERING
 #include "ZhuhaiSample.h"
-#endif
 namespace city {
 using navrx::u16;
 using navrx::u32;
@@ -40,7 +38,6 @@ static bool install(uint8_t* p,bool cache){
   if(cache && recorder.mounted())out=SD.open("/zh-stage.tmp",FILE_WRITE);
   return true;
 }
-#if EDGE_ENGINEERING
 static bool sample(){
   auto p=(uint8_t*)ps_malloc(sizeof demoRoads);
   if(!p)return false;
@@ -48,7 +45,6 @@ static bool sample(){
   if(!install(p,false))return false;
   sampleOnly=true;return true;
 }
-#endif
 static bool recall(){
   if(!recorder.mounted())return false;
   auto f=SD.open(SD.exists("/zh-route.emap")?"/zh-route.emap":"/zh-prev.emap");
@@ -73,7 +69,6 @@ static void saveChunk(){
   }
 }
 static void update(const GpsFix& f){
-#if EDGE_ENGINEERING
   if(playing && file){
     uint32_t now=millis(),dt=updated?now-updated:200;
     updated=now;
@@ -87,7 +82,6 @@ static void update(const GpsFix& f){
     heading=atan2((b.lon-a.lon)*103100,(b.lat-a.lat)*110750)*180/PI;
     joined=true;g_course.update(cursor,dt,heading);return;
   }
-#endif
   if(sampleOnly || !file)return;
   if(!g_phone.position().point.valid){
     cursor=LatLon{};updated=0;heading=0;return;
@@ -189,10 +183,7 @@ static void draw(){
   canvas.fillRect(0,203,320,37,BG);
   canvas.fillRect(0,0,197,33,BG);
   String distanceText;
-  String cue=stale?"定位更新中":live?"上次位置":"路线预览";
-#if EDGE_ENGINEERING
-  if(sampleOnly)cue="模拟导航";
-#endif
+  String cue=sampleOnly?"珠海试算":stale?"定位更新中":live?"上次位置":"路线预览";
   if(fresh && cursor.valid()){
     if(!joined)cue="等待进入路线";
     else if(far || g_course.offCourse())cue="已偏航";

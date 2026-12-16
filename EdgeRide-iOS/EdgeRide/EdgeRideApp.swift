@@ -108,8 +108,6 @@ struct Dashboard: View {
                         if link.hasLight {DisplayControls(link:link)}
                     }
                     if link.selected {Button("断开连接",role:.destructive){link.disconnect()}}
-                    Text("EdgeRide " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "") + ")")
-                        .font(.footnote).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding()
             }.navigationTitle("设备")
         }
@@ -117,7 +115,7 @@ struct Dashboard: View {
     var body:some View {
         TabView(selection:$tab){
             ride.tabItem{Label("骑行",systemImage:"bicycle")}.tag(0)
-            NavigationViewPage(link:link).tabItem{Label("导航",systemImage:"location.north.fill")}.tag(1)
+            NavigationLab(link:link).tabItem{Label("导航",systemImage:"location.north.fill")}.tag(1)
             StreetMap(link:link,tab:$tab).tabItem{Label("地图",systemImage:"map.fill")}.tag(2)
             device.tabItem{Label("设备",systemImage:"sensor.fill")}.tag(3)
         }.tint(.mint)
@@ -158,16 +156,39 @@ private struct GPSPanel:View {
         TimelineView(.periodic(from:.now,by:1)){tick in
             let d=link.probe,now=tick.date
             VStack(alignment:.leading,spacing:9){
-                Label("定位设置",systemImage:"waveform.path.ecg").font(.headline).foregroundStyle(.mint)
+                Label("实时定位诊断",systemImage:"waveform.path.ecg").font(.headline).foregroundStyle(.mint)
                 Group {
                     Toggle("主动定位请求",isOn:$link.retryEnabled)
                     Stepper("主动请求间隔  \(link.retrySeconds) 秒",value:$link.retrySeconds,in:1...30)
                     Text(link.retryEnabled ? "超过设定间隔未获得合格位置时补请求一次，等待返回期间不重复请求。" : "仅持续定位。可先选好间隔，再打开开关。").foregroundStyle(.secondary)
+                    if link.sharing {
+                        let part=link.segment
+                        LabeledContent("本段发送",value:"\(d.sent-part.sent) 帧 · "+d.age(part.start,now))
+                        LabeledContent("本段平均频率",value:String(format:"%.3f Hz",part.rate(total:d.sent,now:now)))
+                    }
+                    LabeledContent("主动请求 / 返回 / 通过",value:"\(d.requests) / \(d.replies) / \(d.acceptedReplies)")
+                    LabeledContent("请求失败 / 超时",value:"\(d.retryErrors) / \(d.timeouts)")
                 }
-                if link.sharing {
-                    LabeledContent("水平精度",value:d.accuracy.map{$0<0 ? "无效" : String(format:"± %.1f 米",$0)} ?? "—")
-                    LabeledContent("距上次定位",value:d.age(d.measured,now))
+                Text(link.sharing ? "共享中 · 频率按最近 10 秒统计":"共享未开启 · 在骑行页开启后重新统计").foregroundStyle(.secondary)
+                Group {
+                    LabeledContent("全部定位回调",value:"\(d.rate(d.callbacks,now)) · \(d.raw) 次")
+                    LabeledContent("原始水平精度",value:d.accuracy.map{$0<0 ? "无效" : String(format:"± %.1f 米",$0)} ?? "—")
+                    LabeledContent("数据年龄",value:d.age(d.measured,now))
+                    LabeledContent("距上次回调",value:d.age(d.lastCallback,now))
+                    LabeledContent("最长回调间隔",value:String(format:"%.1f 秒",d.maxGap))
+                    LabeledContent("最近结果",value:d.last)
+                    LabeledContent("系统报错",value:"\(d.errors) 次")
+                    Text("手机过滤 \(d.drops.values.reduce(0,+)) 帧  "+d.reasons).foregroundStyle(.orange)
                 }
+                Divider()
+                LabeledContent("蓝牙写入",value:"\(d.rate(d.writes,now)) · \(d.sent) 帧")
+                LabeledContent("写入已应答",value:"\(d.ack) 帧")
+                if d.esp.count==8 {
+                    LabeledContent("码表收到 / 采用",value:"\(d.esp[0]) / \(d.esp[1])")
+                    LabeledContent("距有效定位",value:d.esp[6]<0 ? "暂无" : d.age(d.sampled?.addingTimeInterval(-Double(d.esp[6])/1000),now))
+                    LabeledContent("码表拒收",value:d.reject.isEmpty ? "无":d.reject)
+                    Text("码表统计在断连或停止共享后清零。").foregroundStyle(.secondary)
+                } else {Text("等代码表诊断数据").foregroundStyle(.secondary)}
             }.font(.footnote).monospacedDigit().padding(16).background(.mint.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
         }
     }

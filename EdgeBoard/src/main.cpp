@@ -1,6 +1,3 @@
-#ifndef EDGE_ENGINEERING
-#define EDGE_ENGINEERING 0
-#endif
 #include <Wire.h>
 #include <driver/i2s.h>
 #include <Arduino.h>
@@ -91,7 +88,6 @@ static GpsFix liveFix(){
   return f;
 }
 
-#if EDGE_ENGINEERING
 // Use a local parser, never feed synthetic fixes into the GATT server or a ride.
 static void benchPhone() {
   PhoneGps local;
@@ -182,7 +178,6 @@ static void checkScreen() {
   Serial.println("TOP ^ / RED GREEN BLUE / 6s");
 }
 
-#endif
 static void toggleRide() {
   if (testing || demo || g_portal.running()) return;
   if (ride.state().recording) {
@@ -238,10 +233,8 @@ void setup() {
   screenOK=canvas.createSprite(320,240)!=nullptr;
   canvas.setTextWrap(false);
   if(!screenOK) line(8,60,2,"PSRAM error");
-#if EDGE_ENGINEERING
   void* mem=ps_malloc(sizeof(Preview));
   if(mem)preview=new(mem) Preview();
-#endif
   dashboard();
   g_portal.begin(&ride);
   g_phone.begin();
@@ -290,9 +283,7 @@ void loop() {
   if(action==PhoneCommand::Speed)cmd='0';
   if(action==PhoneCommand::Fix)cmd='3';
   if(action==PhoneCommand::Recall)cmd='Y';
-#if EDGE_ENGINEERING
   if(action==PhoneCommand::Play)cmd='P';
-#endif
   if(action==PhoneCommand::Overview)cmd='O';
   if(action==PhoneCommand::Follow)cmd='F';
   if(action==PhoneCommand::North)cmd='N';
@@ -316,11 +307,7 @@ void loop() {
     else if(page==DEVICE)cmd='b';
     else if(page==HISTORY)cmd=recoverable?'u':'h';
     else if(page==MAP && city::file)cmd=city::overview?'F':'O';
-#if EDGE_ENGINEERING
     else if(page==MAP || page==FIX)cmd='m';
-#else
-    else if(page==MAP || page==FIX)cmd='0';
-#endif
     else cmd='s';
   }
   if(cmd>=0){activity=now;asleep=false;ledcWrite(0,light.duty());}
@@ -343,14 +330,8 @@ void loop() {
     }
     cmd = -1;
   }
-  if(cmd=='V')Serial.println(EDGE_ENGINEERING ? "Engineering" : "EdgeESP 1.0 (17)");
   if (cmd == 'w' && !demo) { digits = 0; mm = 0; }
-#if EDGE_ENGINEERING
   if(cmd=='?') Serial.println("0 speed 1 stats 2 route 3 GPS 4 history 5 device 6 WiFi; n next g slideshow m demo s ride p pause l lap u recover h files b brightness a audio v battery x unbind f AP j GPS-test k FIT-test t LCD+CSC r flip i info w2100");
-#endif
-#if !EDGE_ENGINEERING
-  if(cmd=='?')Serial.println("EdgeESP 1.0 (17) | 0-6 pages, n next, s ride, p pause, l lap, u recover, h history, b light, a audio, v battery, x unbind, f WiFi, w2100 wheel, i status");
-#endif
   bool active=ride.state().recording;
   static bool cycle=false;
   bool idle=!active && !testing && !demo && !g_portal.running();
@@ -378,13 +359,11 @@ void loop() {
   if(cmd=='O'||cmd=='F')city::overview=cmd=='O';
   if(cmd=='N'||cmd=='H')city::northUp=cmd=='N';
   if(cmd=='A'||cmd=='C'||cmd=='W')city::zoom=cmd=='A'?0:cmd=='C'?1:2;
-#if EDGE_ENGINEERING
   if(cmd=='s' && city::sampleOnly)city::stop();
   if(idle && (cmd=='J'||cmd=='P') && !city::out && city::sample()){
     city::playing=cmd=='P';
     g_phone.routeStamp=0;cmd='2';
   }
-#endif
   if(idle && cmd=='Q' && city::file){
     city::stop();g_phone.routeStamp=0;
   }
@@ -393,7 +372,6 @@ void loop() {
     cmd='2';
   }
   if(idle)city::saveChunk();
-#if EDGE_ENGINEERING
   static uint32_t nextPage;
   if(cmd=='g' && (idle||demo)) {
     cycle=!cycle;
@@ -409,7 +387,6 @@ void loop() {
   if(cycle && demo && int32_t(now-nextPage)>=0){
     page=(page+1)%4; nextPage=now+(page==MAP?9000:5000);
   }
-#endif
   if(cmd=='n')page=(page+1)%(demo?4:int(PAGES));
   if(cmd>='0' && cmd<='6' && (!demo||cmd<='3'))page=cmd-'0';
   if(cmd=='b'){
@@ -422,10 +399,8 @@ void loop() {
   if(cmd=='x' && idle){g_sensors.unbindWheel();page=DEVICE;}
   if(cmd=='f' && (idle||g_portal.running())){g_portal.toggle();page=LINK;}
   if(cmd=='h' && idle){historyOffset=historyOffset+4<fileCount?historyOffset+4:0;refreshHistory();page=HISTORY;}
-#if EDGE_ENGINEERING
   if(cmd=='j' && idle)benchPhone();
   if(cmd=='k' && idle && millis()>=1200)benchFit();
-#endif
   if(cmd=='u' && idle && recoverable && recorder.resumeRide(pending)){
     ride.restore(pending.state,pending.profile);g_phone.cut();
     g_sensors.resetWheel();page=STATS;recoverable=false;lastResult="已恢复  p 继续";
@@ -436,7 +411,6 @@ void loop() {
     else ride.pause();
   }
   if(cmd=='l' && ride.state().status==RideStatus::Running)ride.lap();
-#if EDGE_ENGINEERING
   if(cmd=='z' && idle)activity=millis()-301000;
   if(cmd=='!' && !testing && !active && !g_portal.running() && screenOK){
     dashboard();
@@ -444,8 +418,6 @@ void loop() {
     Serial.write((const uint8_t*)canvas.getBuffer(),320*240*2);
     Serial.println("END565");
   }
-#endif
-#if EDGE_ENGINEERING
   if (cmd == 't' || cmd == 'r') {
     if (ride.state().recording) Serial.println("BUSY: stop ride first");
     else {
@@ -460,7 +432,6 @@ void loop() {
     testing = false;
     lcd.fillScreen(0);
   }
-#endif
   now = millis();
   if (now-lastUpdate >= 200 || ((cmd=='s') && now!=lastUpdate)) {
     auto w = g_sensors.takeWheel(wheelSource);

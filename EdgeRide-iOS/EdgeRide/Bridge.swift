@@ -34,6 +34,23 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     @Published var navMessage=""
     @Published var transferring=false
     @Published var probe=GPSProbe()
+    private var trace=[String]()
+    private var lastTrace=Date.distantPast
+    private let logQueue=DispatchQueue(label:"local.gps.diagnostics",qos:.utility)
+    // Only timing, counters and horizontal error. Never persist coordinates.
+    private func snapshot(){
+        let now=Date()
+        guard sharing,now.timeIntervalSince(lastTrace)>=1,
+              let url=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("gps-probe.txt") else{return}
+        lastTrace=now
+        let d=probe
+        let line=String(format:"t=%.1f raw=%d accuracy=%.1f gapMax=%.1f sent=%d ack=%d errors=%d",now.timeIntervalSince(d.started),d.raw,d.accuracy ?? -1,d.maxGap,d.sent,d.ack,d.errors)
+        let extra=" enabled=\(retryEnabled ? 1 : 0) segmentStart=\(segment.start.timeIntervalSince(d.started)) segmentSent=\(d.sent-segment.sent) interval=\(retrySeconds) requests=\(d.requests) replies=\(d.replies) accepted=\(d.acceptedReplies) retryErrors=\(d.retryErrors) timeouts=\(d.timeouts)"
+        trace.append(line+extra+" age="+d.age(d.measured,now)+" drops="+d.reasons+" esp=\(d.esp)")
+        if trace.count>600 {trace.removeFirst()}
+        let data=Data(trace.joined(separator:"\n").utf8)
+        logQueue.async {try? data.write(to:url,options:.atomic)}
+    }
     @Published var metrics:[Int]=[]
     var enhanced:Bool { metrics.count==16 }
     func metric(_ i:Int)->Int { enhanced ? metrics[i] : 0 }
@@ -154,10 +171,14 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         oneShot?.stopUpdatingLocation()
         oneShot=nil
     }
+    private(set) var segment=ProbeSegment()
     private func configureRetry(){
         watchdog?.invalidate();watchdog=nil
         cancelOneShot()
         guard started,sharing else{return}
+        segment=ProbeSegment(sent:probe.sent)
+        lastTrace = .distantPast
+        snapshot()
         guard retryEnabled else{return}
         retry=FixRetry(anchor:ProcessInfo.processInfo.systemUptime)
         let timer=Timer(timeInterval:0.2,repeats:true){[weak self] _ in self?.checkFix()}
@@ -304,6 +325,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
                 localRoads=fields.count==25 && fields.last==14
                 supportsNames=localRoads || (fields.count==25 && fields.last==13)
                 probe.esp=Array(fields[16..<24]);probe.sampled=Date()
+                snapshot()
             }
         }
         let percent = (value >> 6) & 127
@@ -410,7 +432,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
 
     func startLocation() {
         guard ready else { return }
-        probe=GPSProbe()
+        probe=GPSProbe();trace=[];lastTrace = .distantPast
         sharing = true
         authorize()
     }
@@ -465,6 +487,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         }
         guard sharing,let f=locations.last else{return}
         probe.receive(f.timestamp,f.horizontalAccuracy)
+        defer {snapshot()}
         guard ready else{probe.drop("蓝牙未就绪");return}
         let age=abs(f.timestamp.timeIntervalSinceNow)
         let t = f.timestamp.timeIntervalSince1970
