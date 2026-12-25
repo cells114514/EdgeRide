@@ -5,7 +5,7 @@ struct Stop:Decodable,Hashable {
     let name:String, x:Int, y:Int
     var point:XY {XY(x,y)}
 }
-enum Zhuhai {
+enum Guangzhou {
     static let graph:RoadGraph? = {
         guard let url=Bundle.main.url(forResource:"roads",withExtension:"json") else{return nil}
         return try? RoadGraph(url)
@@ -17,12 +17,12 @@ enum Zhuhai {
     }()
     static func destination(_ raw:String)->Stop? {
         let str=raw.removingPercentEncoding ?? raw
-        let found=stops.filter {str.contains($0.name) || ($0.name=="日月贝" && str.contains("珠海大剧院"))}
+        let found=stops.filter {str.contains($0.name)}
         if found.count==1 {return found[0]}
         let value=str.trimmingCharacters(in:.whitespacesAndNewlines)
         let fields=value.split(separator:",").map{String($0).trimmingCharacters(in:.whitespaces)}
         guard fields.count==2,let lat=Double(fields[0]),let lon=Double(fields[1]),
-              (21.93...22.43).contains(lat),(113.06...113.69).contains(lon) else{return nil}
+              (22.48...24.22).contains(lat),(112.92...114.18).contains(lon) else{return nil}
         let p=XY.gps(lat,lon)
         return Stop(name:"分享坐标",x:p.x,y:p.y)
     }
@@ -59,7 +59,7 @@ private struct Plot:View {
             }
             .task(id:view) {
                 let result=await Task.detached(priority:.userInitiated) {
-                    Zhuhai.graph.map { RoadSlice(view.center,view.radius,$0) }
+                    Guangzhou.graph.map { RoadSlice(view.center,view.radius,$0) }
                 }.value
                 if !Task.isCancelled {slice=result}
             }
@@ -68,7 +68,7 @@ private struct Plot:View {
 }
 struct NavigationLab:View {
     @ObservedObject var link:Bridge
-    @AppStorage("favoriteTarget") private var favorite=""
+    @AppStorage("gzFavoriteTarget") private var favorite=""
     @State private var from=0
     @State private var to=1
     @AppStorage("brouterTrial") private var useBRouter=true
@@ -81,7 +81,7 @@ struct NavigationLab:View {
     @State private var input=""
     @State private var info=""
     @State private var currentID=UUID()
-    private var stops:[Stop]{Zhuhai.stops}
+    private var stops:[Stop]{Guangzhou.stops}
     @StateObject private var origin=RouteOrigin()
     @State private var quality=""
     private func invalidate(){origin.cancel();quality="";currentID=UUID();options=[:];info=""}
@@ -98,7 +98,7 @@ struct NavigationLab:View {
         let trial=useBRouter
         info=trial ? "BRouter 正在离线计算…" : "正在离线计算…"
         LocalRouter.queue.async{
-            let graph=Zhuhai.graph
+            let graph=Guangzhou.graph
             var candidates=[RideMode:RidePath]()
             if trial,let graph {
                 candidates[.smart]=LocalRouter.plan(graph,start,end,heading:heading)
@@ -161,7 +161,7 @@ struct NavigationLab:View {
     private func parse(_ text:String){
         searchFocused=false
         invalidate()
-        guard let dest=Zhuhai.destination(text) else {shared=nil;info="无法确定地点，请选地标或粘贴 WGS84 纬度,经度。";return}
+        guard let dest=Guangzhou.destination(text) else {shared=nil;info="无法确定地点，请选地标或粘贴 WGS84 纬度,经度。";return}
         shared=dest
         if from == -1 {plan()} else {from = -1}
     }
@@ -169,7 +169,7 @@ struct NavigationLab:View {
         NavigationStack{
             ScrollView{
                 VStack(alignment:.leading,spacing:14){
-                    Label("珠海 · 离线试算",systemImage:"map").foregroundStyle(.mint)
+                    Label("广州 · 离线试算",systemImage:"map").foregroundStyle(.mint)
                     if link.enhanced && link.metric(8)>=0 {
                         LabeledContent(link.metric(9)==1 ? "模拟导航" : link.metric(13)==1 ? "已偏航" : "码表剩余",value:String(format:"%.2f km",Double(link.metric(8))/1000))
                         if link.metric(13)==1 && link.metric(9)==0 {
@@ -208,7 +208,7 @@ struct NavigationLab:View {
                         Button("计算路线"){plan()}.buttonStyle(.borderedProminent)
                         if stops.indices.contains(to) {
                             let target=shared ?? stops[to]
-                            let key=target.name=="分享坐标" ? "\(22.2+Double(target.y)/110750),\(113.5+Double(target.x)/103100)" : target.name
+                            let key=target.name=="分享坐标" ? "\(23.35+Double(target.y)/110750),\(113.55+Double(target.x)/102300)" : target.name
                             Button(favorite==key ? "取消收藏":"收藏终点"){favorite=favorite==key ? "":key}
                         }
                     }
@@ -258,8 +258,8 @@ struct NavigationLab:View {
                 .onChange(of:origin.result){f in
                     guard from < 0,let f else{return}
                     quality="起点精度 ±\(Int(ceil(f.horizontalAccuracy))) 米 · 计算时距定位 \(max(0,Int(-f.timestamp.timeIntervalSinceNow))) 秒"
-                    guard (21.93...22.43).contains(f.coordinate.latitude),(113.06...113.69).contains(f.coordinate.longitude) else{
-                        info="当前位置在珠海测试范围外，请选择珠海地标起点。";return
+                    guard (22.48...24.22).contains(f.coordinate.latitude),(112.92...114.18).contains(f.coordinate.longitude) else{
+                        info="当前位置在广州离线地图范围外，请选择广州地标起点。";return
                     }
                     calculate(XY.gps(f.coordinate.latitude,f.coordinate.longitude),heading:f.speed>=1.5 ? f.course:nil)
                 }
@@ -290,12 +290,12 @@ private struct RoadSlice {
 struct StreetMap:View {
     @ObservedObject var link:Bridge
     @Binding var tab:Int
-    @State private var center=XY(8561,7202)
+    @State private var center=XY(-23585,-26711)
     @State private var following=true
     private func locate(_ fix:CLLocation?,force:Bool=false){
         guard following,link.sharing,let fix,abs(fix.timestamp.timeIntervalSinceNow)<15 else{return}
         let c=fix.coordinate
-        guard (21.93...22.43).contains(c.latitude),(113.06...113.69).contains(c.longitude) else{return}
+        guard (22.48...24.22).contains(c.latitude),(112.92...114.18).contains(c.longitude) else{return}
         let point=XY.gps(c.latitude,c.longitude)
         if force || center.distance(point)>Double(radius)*0.22 {center=point}
     }
@@ -317,7 +317,7 @@ struct StreetMap:View {
                         ctx.scaleBy(x:scale,y:scale)
                         ctx.stroke(slice.minor,with:.color(.white.opacity(0.36)),lineWidth:1/scale)
                         ctx.stroke(slice.main,with:.color(.mint.opacity(0.72)),lineWidth:2/scale)
-                        for stop in Zhuhai.stops {
+                        for stop in Guangzhou.stops {
                             let p=CGPoint(x:stop.x-slice.center.x,y:slice.center.y-stop.y)
                             var label=ctx
                             label.translateBy(x:p.x,y:p.y)
@@ -347,13 +347,13 @@ struct StreetMap:View {
             }.clipped().contentShape(Rectangle())
             .gesture(DragGesture().updating($offset){v,o,_ in o=v.translation}.onEnded{v in
                 following=false
-                center=XY(min(19500,max(-45000,center.x-Int(v.translation.width/scale))),
-                          min(25400,max(-29900,center.y+Int(v.translation.height/scale))))
+                center=XY(min(64400,max(-64400,center.x-Int(v.translation.width/scale))),
+                          min(96350,max(-96350,center.y+Int(v.translation.height/scale))))
             })
         }.frame(height:265).clipShape(RoundedRectangle(cornerRadius:18))
         .task(id:"\(center.x)/\(center.y)/\(radius)"){
             let p=center,r=radius
-            let result=await Task.detached(priority:.userInitiated){Zhuhai.graph.map{RoadSlice(p,r,$0)}}.value
+            let result=await Task.detached(priority:.userInitiated){Guangzhou.graph.map{RoadSlice(p,r,$0)}}.value
             if !Task.isCancelled {slice=result;failed=result==nil}
         }
     }
@@ -362,7 +362,7 @@ struct StreetMap:View {
             ScrollView{
                 VStack(alignment:.leading,spacing:14){
                     HStack{
-                        Menu("珠海地标"){ForEach(Zhuhai.stops,id:\.self){s in Button(s.name){following=false;center=s.point}}}
+                        Menu("广州地标"){ForEach(Guangzhou.stops,id:\.self){s in Button(s.name){following=false;center=s.point}}}
                         Spacer()
                         Button{following=true;locate(link.lastLocation,force:true)}label:{Image(systemName:following ? "location.fill":"location")}
                             .disabled(!link.sharing || link.lastLocation==nil).accessibilityLabel("回到当前位置")
@@ -374,7 +374,7 @@ struct StreetMap:View {
                         .onAppear{locate(link.lastLocation,force:true)}
                         .onChange(of:link.lastLocation){fix in locate(fix)}
                     Button("将中心点设为终点"){
-                        link.importText="\(22.2+Double(center.y)/110750),\(113.5+Double(center.x)/103100)"
+                        link.importText="\(23.35+Double(center.y)/110750),\(113.55+Double(center.x)/102300)"
                         tab=1
                     }.buttonStyle(.borderedProminent).disabled(slice?.center != center)
                     Link("© OpenStreetMap contributors · ODbL",destination:URL(string:"https://www.openstreetmap.org/copyright")!).font(.caption)
@@ -382,7 +382,7 @@ struct StreetMap:View {
                     Text("码表地图").font(.headline)
                     if link.enhanced && link.canRoute {
                         if link.localRoads {
-                            Label("珠海底图已内置 · 共享位置后可直接看周边",systemImage:"map.fill").font(.footnote)
+                            Label("广州底图已就绪 · 共享位置后可直接看周边",systemImage:"map.fill").font(.footnote)
                             Button("打开码表地图"){link.command("TRACK")}.buttonStyle(.bordered)
                         }
                         Picker("视图",selection:choice(10,["FOLLOW","OVERVIEW"])){
@@ -397,7 +397,7 @@ struct StreetMap:View {
                         Text(link.metric(15)==1 ? "正在写入 SD 卡…" : link.metric(7)==1 ? "SD 卡已挂载 · 空闲时缓存最近发送的路线":"未挂载 SD 卡").font(.footnote)
                         HStack{
                             Button("读取 SD 路线"){link.command("RECALL")}.disabled(link.metric(7)==0)
-                            Button(link.metric(9)==1 ? "结束模拟":"模拟珠海骑行"){
+                            Button(link.metric(9)==1 ? "结束模拟":"模拟广州骑行"){
                                 if link.metric(9)==1 {link.cancelRoute()} else {link.command("PLAY")}
                             }
                         }.buttonStyle(.bordered).disabled(link.transferring || link.recording || link.metric(15)==1)

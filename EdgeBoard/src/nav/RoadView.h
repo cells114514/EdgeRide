@@ -1,6 +1,6 @@
 #pragma once
 #include "link/NavTransfer.h"
-#include "ZhuhaiSample.h"
+#include "GuangzhouSample.h"
 namespace city {
 using navrx::u16;
 using navrx::u32;
@@ -14,8 +14,8 @@ static int zoom=0;
 static float simulated=0;
 static LatLon cursor;
 static float heading=0;
-static int east(const uint8_t* p){return int(u16(p))-46000;}
-static int north(const uint8_t* p){return int(u16(p+2))-30000;}
+static int east(const uint8_t* p){return int(u16(p))*2-65536;}
+static int north(const uint8_t* p){return int(u16(p+2))*3-98304;}
 static void stop(){
   if(out)out.close();
   written=0;free(file);file=nullptr;
@@ -28,17 +28,18 @@ static bool install(uint8_t* p,bool cache){
   if(!tp){free(p);return false;}
   for(int i=0;i<n;i++){
     auto q=p+14+4*i;
-    tp[n-1-i]={float(22.2+north(q)/110750.),float(113.5+east(q)/103100.)};
+    tp[n-1-i]={float(23.35+north(q)/110750.),float(113.55+east(q)/102300.)};
   }
   stop();
-  bool ok=g_course.buildFromTrack(tp,n,"Zhuhai");
+  bool ok=g_course.buildFromTrack(tp,n,"Guangzhou");
   free(tp);
   if(!ok){free(p);return false;}
   file=p;
-  if(cache && recorder.mounted())out=SD.open("/zh-stage.tmp",FILE_WRITE);
+  if(cache && recorder.mounted())out=SD.open("/gz-stage.tmp",FILE_WRITE);
   return true;
 }
 static bool sample(){
+  if(!navrx::valid(demoRoads,sizeof demoRoads))return false;
   auto p=(uint8_t*)ps_malloc(sizeof demoRoads);
   if(!p)return false;
   memcpy(p,demoRoads,sizeof demoRoads);
@@ -47,7 +48,7 @@ static bool sample(){
 }
 static bool recall(){
   if(!recorder.mounted())return false;
-  auto f=SD.open(SD.exists("/zh-route.emap")?"/zh-route.emap":"/zh-prev.emap");
+  auto f=SD.open(SD.exists("/gz-route.emap")?"/gz-route.emap":"/gz-prev.emap");
   if(!f || f.size()>navrx::limit || f.size()<22)return false;
   size_t n=f.size();auto p=(uint8_t*)ps_malloc(n);
   if(!p || f.read(p,n)!=n || !navrx::valid(p,n)){free(p);return false;}
@@ -61,11 +62,11 @@ static void saveChunk(){
   written+=len;
   if(written==size){
     out.close();
-    if(SD.exists("/zh-route.emap")){
-      SD.remove("/zh-prev.emap");
-      if(!SD.rename("/zh-route.emap","/zh-prev.emap"))return;
+    if(SD.exists("/gz-route.emap")){
+      SD.remove("/gz-prev.emap");
+      if(!SD.rename("/gz-route.emap","/gz-prev.emap"))return;
     }
-    SD.rename("/zh-stage.tmp","/zh-route.emap");
+    SD.rename("/gz-stage.tmp","/gz-route.emap");
   }
 }
 static void update(const GpsFix& f){
@@ -79,7 +80,7 @@ static void update(const GpsFix& f){
     auto a=pts[i].latLon(),b=pts[i+1].latLon();
     float t=(simulated-pts[i].dist)/max(.01f,pts[i+1].dist-pts[i].dist);
     cursor.lat=a.lat+t*(b.lat-a.lat);cursor.lon=a.lon+t*(b.lon-a.lon);
-    heading=atan2((b.lon-a.lon)*103100,(b.lat-a.lat)*110750)*180/PI;
+    heading=atan2((b.lon-a.lon)*102300,(b.lat-a.lat)*110750)*180/PI;
     joined=true;g_course.update(cursor,dt,heading);return;
   }
   if(sampleOnly || !file)return;
@@ -123,7 +124,7 @@ static void draw(){
   bool stale=live && !playing && millis()-updated>=20000U;
   bool follow=live && joined && !far && !overview;
   bool fresh=playing || (!sampleOnly && phoneFix.valid);
-  float px=live?(cursor.lon-113.5)*103100:east(first),py=live?(cursor.lat-22.2)*110750:north(first);
+  float px=live?(cursor.lon-113.55)*102300:east(first),py=live?(cursor.lat-23.35)*110750:north(first);
   float mx=follow?px:east(first),my=follow?py:north(first);
   float a=follow && !northUp?heading*PI/180:0;
   const auto* turn=g_course.nextTurn();
@@ -183,7 +184,7 @@ static void draw(){
   canvas.fillRect(0,203,320,37,BG);
   canvas.fillRect(0,0,197,33,BG);
   String distanceText;
-  String cue=sampleOnly?"珠海试算":stale?"定位更新中":live?"上次位置":"路线预览";
+  String cue=sampleOnly?"广州试算":stale?"定位更新中":live?"上次位置":"路线预览";
   if(fresh && cursor.valid()){
     if(!joined)cue="等待进入路线";
     else if(far || g_course.offCourse())cue="已偏航";

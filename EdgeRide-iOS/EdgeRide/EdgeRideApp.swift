@@ -63,7 +63,7 @@ struct Dashboard: View {
                         Text("位置共享与骑行记录独立。锁屏前先开启共享，结束记录后再停止共享。").font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Text("连接后可共享位置、控制记录和查看实时数据。")
-                        Button("离线规划珠海路线"){tab=1}.buttonStyle(.bordered)
+                        Button("离线规划广州路线"){tab=1}.buttonStyle(.bordered)
                     }
                 }.padding()
             }.navigationTitle("骑行")

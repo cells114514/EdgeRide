@@ -1,6 +1,7 @@
 import SwiftUI
 let graph=try RoadGraph(URL(fileURLWithPath:"EdgeRide/roads.json"))
-for i in 0..<7 {
+let pairs=try JSONDecoder().decode([[XY]].self,from:Data(contentsOf:URL(fileURLWithPath:"../Guangzhou/pairs.json")))
+for i in pairs.indices {
     let route=try JSONDecoder().decode(RidePath.self,from:Data(contentsOf:URL(fileURLWithPath:"build/brouter/route\(i).json")))
     let compact=MapTransfer.compact(graph.package(route)!)
     let original=try Data(contentsOf:URL(fileURLWithPath:"build/brouter/route\(i).emap"))

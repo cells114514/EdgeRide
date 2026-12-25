@@ -1,6 +1,10 @@
-# EdgeRide · 工程测试版（Build 16）
+# EdgeRide · 广州工程测试版
 
-本分支 `engineering` 保存第 16 版手机应用及对应的工程固件。日常使用请切换到 [正式版 main](https://github.com/cells114514/EdgeRide/tree/main)。两端业务源码取自第 16 版归档，使用公开版的示例 Bundle ID、编译流程和可移植测试脚本。
+本分支 `engineering` 在 Build 16 工程版上加入广州地图，保留模拟骑行、定位诊断和串口测试。模拟路线为广州塔至花城广场。正式版见 [main](https://github.com/cells114514/EdgeRide/tree/main)。
+
+请先阅读 [广州双版本构建、导入和实机检查](Guangzhou/README.md)。以下保留原工程版说明，原分区、构建环境和珠海地点不适用于广州版本。
+
+---
 
 基于 ESP32-S3 和 iPhone 的自行车码表。iPhone 提供定位并在本机规划骑行路线，码表通过蓝牙接收位置和路线，在 2.8 英寸屏幕上显示速度、里程、路名和转向提示。当前随项目提供珠海离线地图。
 

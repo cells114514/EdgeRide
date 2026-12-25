@@ -1,24 +1,21 @@
 #pragma once
 // OSM contributors, ODbL. tools/pack-roads.py builds this layer from the phone graph.
-// Flash mapped, no filesystem work and no decompression buffer on the rendering path.
-asm(".pushsection .rodata\n.balign 4\n.global zh_tiles\nzh_tiles:\n.incbin \"include/zhuhai.bin\"\n.popsection\n");
-extern "C" const uint8_t zh_tiles[];
-
+#include "GzStorage.h"
 namespace streetmap {
 static int paint(float mx,float my,float c,float s,int cy,float scale){
   const uint16_t colors[]={0x4a6b,0x8c93,0x742f,0x5b8e,0x254f,0x42ec};
   // Each tile may span half a tile beyond its nominal bounds.
   int radius=int(210.f/scale)+515;
-  int gx=int(mx)+46000,gy=int(my)+30000;
-  int x0=max(0,(gx-radius)/1024),x1=min(63,(gx+radius)/1024);
-  int y0=max(0,(gy-radius)/1024),y1=min(63,(gy+radius)/1024);
+  int gx=int(mx)+65536,gy=int(my)+98304;
+  int x0=max(0,(gx-radius)/1024),x1=min(127,(gx+radius)/1024);
+  int y0=max(0,(gy-radius)/1024),y1=min(191,(gy+radius)/1024);
   int count=0;
-  if(scale<.025f)return 0;
+  if(!gz_tiles || scale<.025f)return 0;
   for(int ty=y0;ty<=y1;++ty)for(int tx=x0;tx<=x1;++tx){
-    const auto* index=zh_tiles+4*(ty*64+tx);
-    const auto* body=zh_tiles+4097*4;
+    const auto* index=gz_tiles+4*(ty*128+tx);
+    const auto* body=gz_tiles+24577*4;
     const auto* end=body+navrx::u32(index+4);
-    int ox=tx*1024-512-46000,oy=ty*1024-512-30000;
+    int ox=tx*1024-512-65536,oy=ty*1024-512-98304;
     int x=0,y=0;
     for(auto p=body+navrx::u32(index);p<end;p+=3){
       uint32_t v=p[0]+(p[1]<<8)+(p[2]<<16);
@@ -46,8 +43,8 @@ static bool nearby(){
   auto retained=g_phone.position();
   const auto& f=retained.point;
   if(!f.valid){segments=0;return false;}
-  bool covered=f.lat>=21.93 && f.lat<=22.43 && f.lon>=113.06 && f.lon<=113.69;
-  float mx=(f.lon-113.5)*103100,my=(f.lat-22.2)*110750;
+  bool covered=f.lat>=22.48 && f.lat<=24.22 && f.lon>=112.92 && f.lon<=114.18;
+  float mx=(f.lon-113.55)*102300,my=(f.lat-23.35)*110750;
   uint32_t age=millis()-f.lastUpdateMs;
   bool moving=isfinite(f.heading) && f.speed>=1.5f;
   bool up=!city::northUp && !city::overview && moving;
@@ -61,11 +58,11 @@ static bool nearby(){
   canvas.setClipRect(0,34,320,169);
   canvas.fillRect(0,34,320,169,CARD);
   segments=covered?paint(mx,my,c,s,cy,scale):0;
-  if(!segments)label(160,58,covered?"附近暂无道路数据":"超出珠海地图范围",GOLD,1);
+  if(!segments)label(160,58,!gz_tiles?"广州地图未加载":covered?"附近暂无道路数据":"超出广州地图范围",GOLD,1);
   auto track=ride.track();
   int lastX=0,lastY=0;
   for(int i=0;i<ride.trackCount();++i){
-    float dx=(track[i].lon-f.lon)*103100,dy=(track[i].lat-f.lat)*110750;
+    float dx=(track[i].lon-f.lon)*102300,dy=(track[i].lat-f.lat)*110750;
     int x=160+int(c*dx-s*dy),y=cy-int(s*dx+c*dy);
     if(i && max(x,lastX)>=0 && min(x,lastX)<320 && max(y,lastY)>=34 && min(y,lastY)<203)
       canvas.drawLine(lastX,lastY,x,y,MINT);

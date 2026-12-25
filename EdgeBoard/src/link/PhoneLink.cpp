@@ -45,8 +45,8 @@ class RxCb : public NimBLECharacteristicCallbacks {
       if(lightQueue && value.valid())xQueueOverwrite(lightQueue,&value);
       return;
     }
-    if(v=="UI14"){localRoads=true;roadNames=extended=diagnosticsEnabled=true;return;}
-    if(v=="UI13"){roadNames=true;extended=diagnosticsEnabled=true;return;}
+    if(v=="UI15"){localRoads=true;roadNames=extended=diagnosticsEnabled=true;return;}
+
     if(v=="UI5" || v=="UI9"){diagnosticsEnabled=v=="UI9";extended=true;return;}
     if(v.size()==10){
       PhoneClock value;
@@ -138,7 +138,7 @@ void PhoneLink::status(bool recording,bool sd,bool fix,bool wheel,bool demo,Back
   snprintf(s,sizeof s,"G1:%u",recording+2*sd+4*fix+8*wheel+16*demo+light.packed()+(1U<<13)+(uint32_t(routeStamp)<<14));
   if(extended)strcat(s,details);
   if(diagnosticsEnabled)diagnostics(s+strlen(s),sizeof(s)-strlen(s));
-  if(roadNames)strcat(s,localRoads?",14":",13");
+  if(roadNames)strcat(s,localRoads && mapReady?",15":",16");
   state->setValue((const uint8_t*)s,strlen(s));
 }
 

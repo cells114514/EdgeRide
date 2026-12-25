@@ -9,14 +9,14 @@ enum LocalRouter {
         var buffer = [Double](repeating:0,count:16000)
         var length = 0.0
         let count = Int(edge_route(directory.path,
-            113.5+Double(start.x)/103100,22.2+Double(start.y)/110750,
-            113.5+Double(end.x)/103100,22.2+Double(end.y)/110750,
+            113.55+Double(start.x)/102300,23.35+Double(start.y)/110750,
+            113.55+Double(end.x)/102300,23.35+Double(end.y)/110750,
             heading ?? -1,&buffer,8000,&length))
         guard (2...8000).contains(count),length.isFinite,length>1,length<1_000_000 else{return nil}
         var points = [XY]()
         for i in 0..<count {
             let lat=buffer[i*2+1],lon=buffer[i*2]
-            guard (21.93...22.43).contains(lat),(113.06...113.69).contains(lon) else{return nil}
+            guard (22.48...24.22).contains(lat),(112.92...114.18).contains(lon) else{return nil}
             let p=XY.gps(lat,lon)
             if p != points.last {points.append(p)}
         }
@@ -70,7 +70,7 @@ enum LocalRouter {
             if names.last != name {names.append(name);lens.append(0)}
             lens[lens.count-1]+=p.distance(q)
         }
-        // EM2 uses cumulative distances on the integer display grid.
+        // GZ2 uses cumulative distances on the integer display grid.
         var sum=0.0
         let lengths=lens.map{d -> Int in
             let prev=Int(sum.rounded());sum+=d;return Int(sum.rounded())-prev

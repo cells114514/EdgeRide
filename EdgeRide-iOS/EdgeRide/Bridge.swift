@@ -89,7 +89,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         job=id;nextPlan=Date().addingTimeInterval(45)
         navMessage="已确认偏航，正在重新规划至"+trip.destination.name
         LocalRouter.queue.async{
-            let graph=Zhuhai.graph
+            let graph=Guangzhou.graph
             let route=graph.flatMap { g in
                 trip.path.brouter==true ? LocalRouter.plan(g,here,end,heading:heading)
                     : g.plan(here,end,mode:trip.mode,heading:heading)
@@ -322,8 +322,8 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
             let base=Array(fields.prefix(16))
             if base != metrics {metrics=base}
             if fields.count>=24 {
-                localRoads=fields.count==25 && fields.last==14
-                supportsNames=localRoads || (fields.count==25 && fields.last==13)
+                localRoads=fields.count==25 && fields.last==15
+                supportsNames=localRoads || (fields.count==25 && fields.last==16)
                 probe.esp=Array(fields[16..<24]);probe.sampled=Date()
                 snapshot()
             }
@@ -341,7 +341,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         if let trip=activeTrip,trip.stamp != value>>14 {activeTrip=nil;job=UUID()}
         flags = value
         recording = value & 1 != 0
-        if !ready { clockPending = true;commands.append("UI5");commands.append("UI9");commands.append("UI13");commands.append("UI14") }
+        if !ready { clockPending = true;commands.append("UI5");commands.append("UI9");commands.append("UI15") }
         ready = true
         message = value & 16 != 0 ? "码表处于模拟模式，请先退出模拟" : "已连接 EdgeESP"
         pump()

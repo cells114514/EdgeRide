@@ -5,7 +5,7 @@ struct XY: Codable, Hashable {
     init(_ x:Int,_ y:Int){self.x=x;self.y=y}
     func distance(_ p:XY)->Double { hypot(Double(x-p.x),Double(y-p.y)) }
     static func gps(_ lat:Double,_ lon:Double)->XY {
-        XY(Int(((lon-113.5)*103100).rounded()),Int(((lat-22.2)*110750).rounded()))
+        XY(Int(((lon-113.55)*102300).rounded()),Int(((lat-23.35)*110750).rounded()))
     }
 }
 struct Road: Decodable {
@@ -187,16 +187,16 @@ final class RoadGraph {
     }
 }
 
-// EM1 local metre grid. The same payload can be imported by SD or Bluetooth.
+// GZ1 local metre grid. The same payload can be imported by SD or Bluetooth.
 extension RoadGraph {
     func package(_ ride:RidePath,names:Bool=true,reroute:Bool=false) -> Data? {
         guard (2...8000).contains(ride.points.count) else {return nil}
         var body=Data()
         func put(_ v:Int){body.append(UInt8(truncatingIfNeeded:v));body.append(UInt8(truncatingIfNeeded:v>>8))}
-        func point(_ p:XY){put(p.x+46000);put(p.y+30000)}
+        func point(_ p:XY){put((p.x+65537)/2);put((p.y+98305)/3)}
         put(ride.points.count)
         for p in ride.points {point(p)}
-        func cell(_ p:XY)->Int {((p.x+46000)/250)*1000+(p.y+30000)/250}
+        func cell(_ p:XY)->Int {((p.x+65536)/250)*1000+(p.y+98304)/250}
         var nearby=Set<Int>()
         for (a,b) in zip(ride.points,ride.points.dropFirst()) {
             let steps=1+Int(a.distance(b)/120)
@@ -213,7 +213,7 @@ extension RoadGraph {
             }
         }
         lines.sort{$0.0<$1.0}
-        // EM2 footer: update flag, cumulative start metres + UTF-8 names, byte length.
+        // GZ2 footer: update flag, cumulative start metres + UTF-8 names, byte length.
         var footer=Data()
         if names {
             footer.append(reroute ? 1:0)
@@ -235,7 +235,7 @@ extension RoadGraph {
         if names {body.append(footer);put(footer.count)}
         var hash:UInt32=2166136261
         for byte in body {hash=(hash ^ UInt32(byte)) &* 16777619}
-        var file=Data((names ? "EM2!":"EM1!").utf8)
+        var file=Data((names ? "GZ2!":"GZ1!").utf8)
         for n in [UInt32(body.count),hash] {
             for i in 0..<4 {file.append(UInt8(truncatingIfNeeded:n>>(i*8)))}
         }
@@ -280,7 +280,7 @@ struct Deviation {
 // The preview retains its background. Only omit it on a matching local map.
 enum MapTransfer {
     static func compact(_ packet:Data)->Data {
-        guard packet.count>=23,packet.prefix(4)==Data("EM2!".utf8) else{return packet}
+        guard packet.count>=23,packet.prefix(4)==Data("GZ2!".utf8) else{return packet}
         let first=14+4*(Int(packet[12])+256*Int(packet[13]))
         let tail=2+Int(packet[packet.count-2])+256*Int(packet[packet.count-1])
         guard first+tail<packet.count,(packet.count-first-tail)%9==0 else{return packet}

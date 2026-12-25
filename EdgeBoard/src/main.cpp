@@ -241,6 +241,11 @@ void setup() {
   g_sensors.begin();
   g_sensors.startScan(5);
   recorder.begin();
+  uint32_t startMap=millis();
+  gzStatus=loadGz();
+  gzTime=millis()-startMap;
+  g_phone.mapReady=gzBytes>0;
+  reportGz();
   recoverable=recorder.findCheckpoint(pending);
   if(recoverable)page=HISTORY;
   refreshHistory();
@@ -335,6 +340,7 @@ void loop() {
   bool active=ride.state().recording;
   static bool cycle=false;
   bool idle=!active && !testing && !demo && !g_portal.running();
+  if(cmd=='T')reportGz();
   if(cmd=='T')Serial.printf("roads=%d bytes=%u rxMs=%u route=%u phone=%d fix=%d page=%d FIT=%d\n",streetmap::segments,g_phone.lastBytes,g_phone.lastDuration,g_phone.routeStamp,g_phone.connected(),phoneFix.valid,page,recorder.active());
   if(cmd=='D'){
     char diag[112];g_phone.diagnostics(diag,sizeof diag);
