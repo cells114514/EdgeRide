@@ -9,11 +9,9 @@
 class Recorder {
  public:
   bool begin();                       // mounts the shield's microSD slot
-  bool useMountedCard(const Recorder& source) { _mounted=source.mounted(); return _mounted; }
-  bool exerciseRecovery(RideComputer& rc);
   bool mounted() const { return _mounted; }
 
-  bool startRide(const RideState& s, bool bench = false);
+  bool startRide(const RideState& s);
   // --- crash and flat-battery recovery ---
   // Look for a ride that was never finished. Does not touch anything.
   bool findCheckpoint(RideCheckpoint& out);

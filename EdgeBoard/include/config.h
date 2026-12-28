@@ -9,6 +9,9 @@
 // ---------------------------------------------------------------------------
 
 #ifdef ES3N28P
+// Shared with ES8311 SCL/SDA. Keep audio I2C disabled.
+#define BTN_NEXT_PIN 15
+#define BTN_PREV_PIN 16
 #define LCD_CS 10
 #define LCD_RS 46
 #define LCD_BL 45
@@ -178,7 +181,8 @@
 #define NAV_ANNOUNCE_NOW_M        30.0f // "turn now"
 
 #define DEVICE_NAME        "EdgeESP"
-#define FIRMWARE_VERSION   "1.0.0"
+#define FIRMWARE_VERSION   "1.1.0"
+#define EDGE_RELEASE_LABEL "1.1 (27)"
 
 // Nordic UART Service - the companion phone link
 #define NUS_SERVICE_UUID "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"

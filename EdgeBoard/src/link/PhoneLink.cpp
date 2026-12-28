@@ -3,25 +3,29 @@
 #include "link/PhoneLink.h"
 #include "config.h"
 #include <NimBLEDevice.h>
+#include "Ancs.h"
 #include "NavTransfer.h"
 PhoneLink g_phone;
 static PhoneGps gpsStream;
 static QueueHandle_t commands,clockQueue,lightQueue;
 static SemaphoreHandle_t guard;
 static NimBLECharacteristic* state;
-static volatile bool localRoads=false,roadNames=false,diagnosticsEnabled=false,extended=false,linked=false;
+static volatile bool regionsUI=false,dualCity=false,localRoads=false,roadNames=false,diagnosticsEnabled=false,extended=false,linked=false;
 static uint32_t pin;
 class ServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* srv,ble_gap_conn_desc* d) override {
     // Keep the PIN visible until the phone completes secure pairing.
     linked=d->sec_state.encrypted && d->sec_state.authenticated;
+    if(linked)notice::start(d->conn_handle);
     srv->updateConnParams(d->conn_handle,24,40,0,400);
   }
   void onAuthenticationComplete(ble_gap_conn_desc* d) override {
     linked=d->sec_state.encrypted && d->sec_state.authenticated;
+    if(linked)notice::start(d->conn_handle);
   }
   void onDisconnect(NimBLEServer*) override {
-    localRoads=false;roadNames=false;diagnosticsEnabled=false;extended=false;linked=false;navrx::reset();
+    notice::stop();
+    regionsUI=dualCity=false;localRoads=false;roadNames=false;diagnosticsEnabled=false;extended=false;linked=false;navrx::reset();
     xSemaphoreTake(guard,portMAX_DELAY);
     gpsStream.reset();xQueueReset(commands);
     xSemaphoreGive(guard);
@@ -45,8 +49,14 @@ class RxCb : public NimBLECharacteristicCallbacks {
       if(lightQueue && value.valid())xQueueOverwrite(lightQueue,&value);
       return;
     }
-    if(v=="UI14"){localRoads=true;roadNames=extended=diagnosticsEnabled=true;return;}
-    if(v=="UI13"){roadNames=true;extended=diagnosticsEnabled=true;return;}
+#if MULTI_SD
+#if MULTI_SD
+    if(v=="UI20"){regionsUI=roadNames=extended=diagnosticsEnabled=true;return;}
+#endif
+    if(v=="UI17"){dualCity=roadNames=extended=diagnosticsEnabled=true;return;}
+#endif
+    if(v=="UI15"){localRoads=true;roadNames=extended=diagnosticsEnabled=true;return;}
+
     if(v=="UI5" || v=="UI9"){diagnosticsEnabled=v=="UI9";extended=true;return;}
     if(v.size()==10){
       PhoneClock value;
@@ -58,8 +68,7 @@ class RxCb : public NimBLECharacteristicCallbacks {
     if(v.size()==20)gpsStream.feed((const uint8_t*)v.data(),v.size(),millis());
     else if(v=="END")gpsStream.reset();
     else {
-      auto cmd=v=="PLAY"?PhoneCommand::Play:
-        v=="OVERVIEW"?PhoneCommand::Overview:
+      auto cmd=v=="OVERVIEW"?PhoneCommand::Overview:
         v=="FOLLOW"?PhoneCommand::Follow:
         v=="NORTH"?PhoneCommand::North:
         v=="HEADING"?PhoneCommand::Heading:
@@ -68,6 +77,8 @@ class RxCb : public NimBLECharacteristicCallbacks {
         v=="WIDE"?PhoneCommand::Wide:
         v=="STATS"?PhoneCommand::Stats:
         v=="HISTORY"?PhoneCommand::History:
+        v=="DEVICE"?PhoneCommand::DevicePage:
+        v=="LINK"?PhoneCommand::LinkPage:
         v=="PAUSE"?PhoneCommand::Pause:
         v=="RESUME"?PhoneCommand::Resume:
         v=="START"?PhoneCommand::Start:v=="STOP"?PhoneCommand::Stop:
@@ -92,6 +103,7 @@ void PhoneLink::begin(){
   clockQueue=xQueueCreate(1,sizeof(PhoneClock));
   guard=xSemaphoreCreateMutex();commands=xQueueCreate(8,sizeof(PhoneCommand));
   NimBLEDevice::init(DEVICE_NAME);
+  notice::init();
   pin=100000+esp_random()%900000;
   NimBLEDevice::setSecurityAuth(true,true,true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
@@ -138,7 +150,9 @@ void PhoneLink::status(bool recording,bool sd,bool fix,bool wheel,bool demo,Back
   snprintf(s,sizeof s,"G1:%u",recording+2*sd+4*fix+8*wheel+16*demo+light.packed()+(1U<<13)+(uint32_t(routeStamp)<<14));
   if(extended)strcat(s,details);
   if(diagnosticsEnabled)diagnostics(s+strlen(s),sizeof(s)-strlen(s));
-  if(roadNames)strcat(s,localRoads?",14":",13");
+  if(regionsUI)snprintf(s+strlen(s),sizeof(s)-strlen(s),",%d",mapSlot<0?1128:1000+mapSlot);
+  else if(dualCity)strcat(s,mapReady?",17":mapSlot==1?",18":",19");
+  else if(roadNames)strcat(s,localRoads && mapReady?",15":",16");
   state->setValue((const uint8_t*)s,strlen(s));
 }
 

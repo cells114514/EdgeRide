@@ -13,11 +13,17 @@ struct Dashboard: View {
     @ObservedObject var link: Bridge
     @Environment(\.scenePhase) var phase
     @State private var tab=0
+    @AppStorage("pendingRidePlace") private var pending=""
+    private func takePlace(){
+        guard !pending.isEmpty else{return}
+        link.importText=pending;pending="";tab=1
+    }
     @State private var endRide=false
     private var hasFix:Bool {link.flags & 4 != 0}
     private var csc:Bool {link.flags & 8 != 0}
     private let timer=Timer.publish(every:1.5,on:.main,in:.common).autoconnect()
-    private let pages=["骑行","统计","导航","定位","历史","设备","无线传输"]
+    private let pages=["骑行","统计","导航","定位","历史","设备设置","无线传输"]
+    private let pageCommands=["SPEED","STATS","TRACK","FIX","HISTORY","DEVICE","LINK"]
     private var ride:some View {
         NavigationStack {
             ScrollView {
@@ -63,7 +69,7 @@ struct Dashboard: View {
                         Text("位置共享与骑行记录独立。锁屏前先开启共享，结束记录后再停止共享。").font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Text("连接后可共享位置、控制记录和查看实时数据。")
-                        Button("离线规划珠海路线"){tab=1}.buttonStyle(.bordered)
+                        Button("离线规划骑行路线"){tab=1}.buttonStyle(.bordered)
                     }
                 }.padding()
             }.navigationTitle("骑行")
@@ -78,7 +84,7 @@ struct Dashboard: View {
                 VStack(alignment:.leading,spacing:18){
                     Label(link.message,systemImage:"bicycle")
                     if !link.selected {
-                        Text("打开码表，选择下方设备。首次连接时在系统弹窗输入码表上显示的配对码。")
+                        Text("系统蓝牙已连接时也可在下方选择码表。首次验证后将自动重连。")
                             .foregroundStyle(.secondary)
                         Button("搜索附近的码表") { link.scan() }.buttonStyle(.borderedProminent)
                         ForEach(link.devices, id: \.identifier) { p in
@@ -92,7 +98,10 @@ struct Dashboard: View {
                             }.buttonStyle(.bordered)
                         }
                     }
-                    GPSPanel(link:link)
+                    Toggle("定位中断时主动请求位置",isOn:$link.retryEnabled)
+                    if link.retryEnabled {
+                        Stepper("请求间隔  \(link.retrySeconds) 秒",value:$link.retrySeconds,in:1...30)
+                    }
                     if link.ready {
                         if link.enhanced {
                             LabeledContent("时间同步",value:link.metric(6)==1 ? "已同步":"等待同步")
@@ -100,16 +109,14 @@ struct Dashboard: View {
                             LabeledContent("当前页面",value:pages.indices.contains(link.metric(4)) ? pages[link.metric(4)]:"—")
                         }
                         LazyVGrid(columns:[GridItem(.adaptive(minimum:90))]){
-                            ForEach([0,1,2,3,4],id:\.self){i in
-                                Button(pages[i]){link.command(["SPEED","STATS","TRACK","FIX","HISTORY"][i])}
-                                    .disabled(!link.enhanced && (i==1 || i==4))
+                            ForEach(pages.indices,id:\.self){i in
+                                Button(pages[i]){link.command(pageCommands[i])}
+                                    .disabled(!link.enhanced && (i==1 || i>=4))
                             }
                         }.buttonStyle(.bordered)
                         if link.hasLight {DisplayControls(link:link)}
                     }
                     if link.selected {Button("断开连接",role:.destructive){link.disconnect()}}
-                    Text("EdgeRide " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "") + ")")
-                        .font(.footnote).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding()
             }.navigationTitle("设备")
         }
@@ -117,11 +124,14 @@ struct Dashboard: View {
     var body:some View {
         TabView(selection:$tab){
             ride.tabItem{Label("骑行",systemImage:"bicycle")}.tag(0)
-            NavigationViewPage(link:link).tabItem{Label("导航",systemImage:"location.north.fill")}.tag(1)
-            StreetMap(link:link,tab:$tab).tabItem{Label("地图",systemImage:"map.fill")}.tag(2)
+            NavigationLab(link:link).tabItem{Label("地图",systemImage:"map.fill")}.tag(1)
+            RideHistory(link:link).tabItem{Label("记录",systemImage:"clock.arrow.circlepath")}.tag(2)
             device.tabItem{Label("设备",systemImage:"sensor.fill")}.tag(3)
         }.tint(.mint)
         .onReceive(timer){_ in if phase == .active && link.ready && !link.transferring {link.refresh()}}
+        .onAppear{takePlace()}
+        .onChange(of:pending){_ in takePlace()}
+        .onChange(of:phase){if $0 == .active {link.resumeBluetooth();takePlace()}}
         .onOpenURL{url in
             guard url.scheme=="edgeride",url.host=="navigate",
                 let text=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="text"})?.value,
@@ -149,26 +159,5 @@ private struct DisplayControls: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(20).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20))
-    }
-}
-
-private struct GPSPanel:View {
-    @ObservedObject var link:Bridge
-    var body:some View {
-        TimelineView(.periodic(from:.now,by:1)){tick in
-            let d=link.probe,now=tick.date
-            VStack(alignment:.leading,spacing:9){
-                Label("定位设置",systemImage:"waveform.path.ecg").font(.headline).foregroundStyle(.mint)
-                Group {
-                    Toggle("主动定位请求",isOn:$link.retryEnabled)
-                    Stepper("主动请求间隔  \(link.retrySeconds) 秒",value:$link.retrySeconds,in:1...30)
-                    Text(link.retryEnabled ? "超过设定间隔未获得合格位置时补请求一次，等待返回期间不重复请求。" : "仅持续定位。可先选好间隔，再打开开关。").foregroundStyle(.secondary)
-                }
-                if link.sharing {
-                    LabeledContent("水平精度",value:d.accuracy.map{$0<0 ? "无效" : String(format:"± %.1f 米",$0)} ?? "—")
-                    LabeledContent("距上次定位",value:d.age(d.measured,now))
-                }
-            }.font(.footnote).monospacedDigit().padding(16).background(.mint.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
-        }
     }
 }

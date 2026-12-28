@@ -23,6 +23,12 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     private var rx: CBCharacteristic?
     private var state: CBCharacteristic?
     private var wantsScan = false
+    private let savedKey = "lastVerifiedEdgeBoard"
+    private var remembered: UUID? {
+        UserDefaults.standard.string(forKey:savedKey).flatMap(UUID.init(uuidString:))
+    }
+    private var autoResume = true
+    private var deadline: DispatchWorkItem?
     private var lastTime: UInt32 = 0
     @Published private(set) var brightness = 25
     @Published private(set) var autoDim = true
@@ -33,17 +39,20 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     @Published var importText=""
     @Published var navMessage=""
     @Published var transferring=false
-    @Published var probe=GPSProbe()
+    private var probe=GPSProbe()
     @Published var metrics:[Int]=[]
     var enhanced:Bool { metrics.count==16 }
     func metric(_ i:Int)->Int { enhanced ? metrics[i] : 0 }
     @Published var lastLocation:CLLocation?
     var canRoute:Bool { ready && flags & 8192 != 0 && flags & 16 == 0 }
     @Published var supportsNames=false
-    @Published private(set) var localRoads=false
+    @Published private(set) var boardCity:RideCity?
+    @Published private(set) var maxSlot = 0
+    var localRoads:Bool {boardCity != nil}
+    func canSend(_ city:RideCity)->Bool {supportsNames && (city.slot>=0 && city.slot<=maxSlot)}
     private var transferStarted=Date.distantPast
     private var wireBytes=0
-    func wirePacket(_ data:Data)->Data {localRoads ? MapTransfer.compact(data):data}
+    func wirePacket(_ data:Data)->Data {boardCity != nil && boardCity == MapTransfer.region(data) ? MapTransfer.compact(data):data}
     func packetSize(_ data:Data)->String {
         let n=wirePacket(data).count
         return n<1024 ? String(n)+" B":String(format:"%.1f KB",Double(n)/1024)
@@ -52,7 +61,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         didSet {UserDefaults.standard.set(autoRoute,forKey:"autoRoute");deviation=Deviation();job=UUID()}
     }
     struct Trip {
-        let path:RidePath, destination:Stop, mode:RideMode, stamp:Int, packet:Data
+        let city:RideCity, path:RidePath, destination:Stop, mode:RideMode, stamp:Int, packet:Data
     }
     @Published private(set) var activeTrip:Trip?
     private var pendingTrip:Trip?
@@ -64,7 +73,8 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
               flags>>14==trip.stamp,metric(9)==0,metric(13)==1,Date()>=nextPlan else{
             deviation=Deviation();return
         }
-        let here=XY.gps(fix.coordinate.latitude,fix.coordinate.longitude)
+        guard trip.city.contains(fix.coordinate.latitude,fix.coordinate.longitude) else{return}
+        let here=trip.city.point(fix.coordinate.latitude,fix.coordinate.longitude)
         let end=trip.destination.point
         guard here.distance(end)>max(50,Double(trip.path.endGap)+20),
               deviation.confirm(distance:trip.path.separation(from:here),accuracy:fix.horizontalAccuracy,time:fix.timestamp.timeIntervalSince1970) else{return}
@@ -72,10 +82,9 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         job=id;nextPlan=Date().addingTimeInterval(45)
         navMessage="已确认偏航，正在重新规划至"+trip.destination.name
         LocalRouter.queue.async{
-            let graph=Zhuhai.graph
+            let graph=trip.city.graph
             let route=graph.flatMap { g in
-                trip.path.brouter==true ? LocalRouter.plan(g,here,end,heading:heading)
-                    : g.plan(here,end,mode:trip.mode,heading:heading)
+                LocalRouter.plan(g,here,end,heading:heading)
             }
             let packet=route.flatMap{graph?.package($0,reroute:true)}
             DispatchQueue.main.async{[weak self] in
@@ -100,13 +109,15 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     }
     func sendRoute(_ data:Data,path:RidePath,destination:Stop,mode:RideMode){
         guard canRoute,!transferring,data.count>12, data.count<=250000 else{return}
+        guard let city=MapTransfer.region(data) else{return}
+        guard canSend(city) else{return}
         endTransfer()
         let wire=wirePacket(data)
         transferStarted=Date();wireBytes=wire.count
         let hash=(0..<4).reduce(0){$0 | (Int(wire[8+$1]) << (8*$1))}
         job=UUID();deviation=Deviation()
         expected=hash%65534+1
-        pendingTrip=Trip(path:path,destination:destination,mode:mode,stamp:expected,packet:data)
+        pendingTrip=Trip(city:city,path:path,destination:destination,mode:mode,stamp:expected,packet:data)
         upload=wire;transferring=true;navMessage="正在传输路线…";pump()
     }
     func cancelRoute(){
@@ -187,20 +198,49 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         radio = CBCentralManager(delegate: self, queue: .main)
     }
 
+    // ANCS can keep the system connection alive after our process exits.
+    // Connected peripherals may never appear in an advertising scan.
+    func resumeBluetooth() {
+        guard radio.state == .poweredOn else { return }
+        if let p = peer {
+            if p.state == .disconnected { clearLink(); beginConnection(p) }
+            else if ready && !transferring { refresh() }
+            return
+        }
+        guard autoResume || wantsScan else { return }
+        let connected = radio.retrieveConnectedPeripherals(withServices:[service])
+        devices = connected
+        if autoResume, let id = remembered {
+            if let p = connected.first(where: { $0.identifier == id }) {
+                connect(p)
+                return
+            }
+            wantsScan = true
+        }
+        if !connected.isEmpty { message = "发现系统已连接的设备，请选择自己的码表" }
+        else if wantsScan { message = "正在搜索附近的码表" }
+        if wantsScan {
+            radio.stopScan()
+            radio.scanForPeripherals(withServices:[service])
+        }
+    }
+
     func scan() {
         guard peer == nil else { return }
         wantsScan = true
         guard radio.state == .poweredOn else { message = "请允许蓝牙访问并打开蓝牙"; return }
-        devices.removeAll()
-        message = "搜索 EdgeESP，选择自己的码表"
-        radio.scanForPeripherals(withServices: [service])
+        resumeBluetooth()
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         if central.state == .poweredOn {
-            if let p = peer { central.connect(p) }
-            else if wantsScan { scan() }
+            resumeBluetooth()
         } else {
+            wantsScan = wantsScan || peer != nil
+            peer?.delegate = nil
+            peer = nil
+            selected = false
+            devices.removeAll()
             clearLink()
             message = "蓝牙不可用，请检查权限和开关"
         }
@@ -208,24 +248,40 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        guard peer == nil, !devices.contains(where: { $0.identifier == peripheral.identifier }) else { return }
-        devices.append(peripheral)
+        guard wantsScan, peer == nil else { return }
+        if autoResume && peripheral.identifier == remembered { connect(peripheral); return }
+        if !devices.contains(where: { $0.identifier == peripheral.identifier }) { devices.append(peripheral) }
     }
 
     func connect(_ p: CBPeripheral) {
+        guard peer == nil, radio.state == .poweredOn else { return }
         wantsScan = false
         radio.stopScan()
         peer = p
         selected = true
         devices.removeAll()
-        message = "连接中，请核对码表上的配对码"
+        beginConnection(p)
+    }
+
+    private func beginConnection(_ p: CBPeripheral) {
+        message = p.identifier == remembered ? "正在恢复码表连接" : "连接中，请核对码表上的配对码"
+        deadline?.cancel()
+        let timeout = DispatchWorkItem { [weak self, weak p] in
+            guard let self, let p, self.peer === p, !self.ready else { return }
+            self.disconnect()
+            self.scan()
+            self.message = "连接超时，请重新选择码表"
+        }
+        deadline = timeout
+        DispatchQueue.main.asyncAfter(deadline:.now() + (p.identifier == remembered ? 15 : 60), execute:timeout)
         radio.connect(p)
     }
 
     private func clearLink() {
+        deadline?.cancel(); deadline = nil
         if transferring {navMessage="连接已断开，请重新发送"}
         endTransfer();navWrite=false
-        job=UUID();localRoads=false;supportsNames=false;activeTrip=nil;probe.esp=[];metrics=[];ready = false
+        job=UUID();boardCity=nil;maxSlot = 0;supportsNames=false;activeTrip=nil;probe.esp=[];metrics=[];ready = false
         rx = nil
         state = nil
         busy = false
@@ -244,8 +300,12 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     }
 
     func disconnect() {
+        autoResume = false
+        wantsScan = false
+        radio.stopScan()
         stopLocation()
         let old = peer
+        old?.delegate = nil
         peer = nil
         selected = false
         clearLink()
@@ -269,7 +329,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         guard peripheral === peer else { return }
         clearLink()
         message = "连接中断，正在重连"
-        if central.state == .poweredOn { central.connect(peripheral) }
+        if central.state == .poweredOn { beginConnection(peripheral) }
     }
 
     private func fail(_ error: Error?) {
@@ -293,7 +353,7 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
-        guard p === peer, c.uuid == status else { return }
+        guard p === peer, c === state, c.uuid == status else { return }
         guard error == nil, let data = c.value, let line = String(data: data, encoding: .utf8),
               line.hasPrefix("G1:"), let value = line.dropFirst(3).split(separator:",").first.flatMap({Int($0)}) else { fail(error); return }
         let fields=line.split(separator:",").dropFirst().compactMap{Int($0)}
@@ -301,8 +361,11 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
             let base=Array(fields.prefix(16))
             if base != metrics {metrics=base}
             if fields.count>=24 {
-                localRoads=fields.count==25 && fields.last==14
-                supportsNames=localRoads || (fields.count==25 && fields.last==13)
+                let capability=fields.count==25 ? fields.last ?? 0:0
+                let multi=(1000...1128).contains(capability)
+                maxSlot=multi ? 127:(17...19).contains(capability) ? 1:0
+                boardCity=RideCity.region(multi ? capability-1000 : capability==18 ? 1 : [15,17].contains(capability) ? 0 : -1)
+                supportsNames=multi || (15...19).contains(capability)
                 probe.esp=Array(fields[16..<24]);probe.sampled=Date()
             }
         }
@@ -319,7 +382,11 @@ final class Bridge: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeri
         if let trip=activeTrip,trip.stamp != value>>14 {activeTrip=nil;job=UUID()}
         flags = value
         recording = value & 1 != 0
-        if !ready { clockPending = true;commands.append("UI5");commands.append("UI9");commands.append("UI13");commands.append("UI14") }
+        if !ready {
+            deadline?.cancel(); deadline = nil
+            autoResume = true
+            UserDefaults.standard.set(p.identifier.uuidString,forKey:savedKey)
+            clockPending = true;commands.append("UI5");commands.append("UI9");commands.append("UI15");commands.append("UI17");commands.append("UI20") }
         ready = true
         message = value & 16 != 0 ? "码表处于模拟模式，请先退出模拟" : "已连接 EdgeESP"
         pump()

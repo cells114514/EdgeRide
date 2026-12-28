@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>1.1</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,10 +28,21 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>17</string>
+	<string>27</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSBluetoothAlwaysUsageDescription</key>
+	<key>NSLocalNetworkUsageDescription</key>
+    <string>连接码表热点，读取、导出和管理 SD 卡运动记录。</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key><true/>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>192.168.4.1</key>
+            <dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict>
+        </dict>
+    </dict>
+    <key>NSBluetoothAlwaysUsageDescription</key>
 	<string>通过蓝牙将实时位置和骑行控制发送到你选择的 EdgeESP 码表。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用当前位置规划路线。开启共享后，位置、速度、时间和航向会通过蓝牙发送给码表，锁屏时持续更新。</string>

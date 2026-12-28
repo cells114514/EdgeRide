@@ -1,3 +1,4 @@
+#include "RideFiles.h"
 #include "link/WebPortal.h"
 #include "config.h"
 #include <WiFi.h>
@@ -66,7 +67,64 @@ static void sendListing(const char* path) {
   s_server.send(200, "application/json", out);
 }
 
+// Snapshot is limited to one hotspot session and consumed by a single POST.
+static ridefiles::Entry* snapshot=nullptr;
+static size_t entries=0;
+static String ticket;
+static void releaseSnapshot(){
+  free(snapshot);snapshot=nullptr;entries=0;ticket="";
+}
+static void rideList(){
+  releaseSnapshot();
+  File dir=SD.open("/rides");
+  if(!dir || !dir.isDirectory()){s_server.send(503,"text/plain","SD");return;}
+  constexpr size_t limit=4096;
+  snapshot=(ridefiles::Entry*)ps_malloc(limit*sizeof(*snapshot));
+  if(!snapshot){s_server.send(503,"text/plain","memory");return;}
+  for(File f=dir.openNextFile();f;f=dir.openNextFile()){
+    if(f.isDirectory())continue;
+    const char* n=f.name();
+    const char* base=strrchr(n,'/');
+    if(base)n=base+1;
+    if(!ridefiles::recorded(n)||ridefiles::pending(SD,n))continue;
+    if(entries==limit){
+      releaseSnapshot();s_server.send(413,"text/plain","too many files");return;
+    }
+    strcpy(snapshot[entries].name,n);
+    snapshot[entries++].size=f.size();
+  }
+  dir.close();
+  char key[33];
+  for(int i=0;i<4;i++)snprintf(key+i*8,9,"%08lx",(unsigned long)esp_random());
+  ticket=key;
+  s_server.sendHeader("Cache-Control","no-store");
+  s_server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  s_server.send(200,"application/json","");
+  String chunk=String("{\"ticket\":\"")+ticket+"\",\"files\":[";
+  for(size_t i=0;i<entries;i++){
+    if(i)chunk+=",";
+    chunk+=String("{\"n\":\"")+snapshot[i].name+"\",\"s\":"+String(snapshot[i].size)+"}";
+    if(chunk.length()>1024){s_server.sendContent(chunk);chunk="";}
+  }
+  s_server.sendContent(chunk+"]}");
+  s_server.sendContent("");
+}
+
 void WebPortal::routes() {
+  const char* headers[]={"X-EdgeRide-Confirm"};
+  s_server.collectHeaders(headers,1);
+  s_server.on("/api/rides",HTTP_GET,rideList);
+  s_server.on("/api/rides/clear",HTTP_POST,[this](){
+    if(!_running || !_rc || _rc->state().recording || !snapshot || !ticket.length() ||
+       s_server.header("X-EdgeRide-Confirm")!=ticket){
+      s_server.send(409,"text/plain","refresh");return;
+    }
+    const size_t expected=entries;
+    const size_t removed=ridefiles::erase(SD,snapshot,entries);
+    releaseSnapshot();
+    historyChanged=true;
+    s_server.send(removed==expected?200:409,"text/plain",String(removed));
+  });
   s_server.on("/", [](){s_server.send_P(200,"text/html",kIndex);});
   s_server.on("/api/files", [](){sendListing("/rides");});
   s_server.on("/clock",HTTP_POST,[](){
@@ -97,7 +155,10 @@ void WebPortal::begin(RideComputer* rc) {
 }
 
 void WebPortal::startServer() {
-  snprintf(password,sizeof password,"%08lx%04x",(unsigned long)esp_random(),unsigned(esp_random()&65535));
+  // Eight digits including leading zeroes, renewed on each hotspot start.
+  uint32_t code;
+  do { code=esp_random(); } while(code>=4200000000UL);
+  snprintf(password,sizeof password,"%08lu",(unsigned long)(code%100000000UL));
   WiFi.persistent(false);
   if (!WiFi.softAP(DEVICE_NAME,password)) { esp_wifi_stop(); parked=true; return; }
   if (parked && esp_wifi_start()!=ESP_OK) { Serial.println("AP start failed"); return; }
@@ -114,6 +175,7 @@ void WebPortal::startServer() {
 
 void WebPortal::stop() {
   if (!_running) return;
+  releaseSnapshot();
   s_server.stop();
   // Leave the driver allocated while NimBLE scans. Full deinit timed out
   // on this S3. Stop radio service and configure a fresh key before restart.

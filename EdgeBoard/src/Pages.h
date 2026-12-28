@@ -1,19 +1,14 @@
 #pragma once
-#include "Preview.h"
+#include "nav/Course.h"
 #include "link/WebPortal.h"
 #include "power/CellCurve.h"
 
 static LGFX_Sprite canvas(&lcd);
-static Preview* preview;
-#if EDGE_ENGINEERING
-static bool demo;
-#else
-static constexpr bool demo=false;
-#endif
-static bool screenOK,cellEnabled,soundEnabled,recoverable,asleep;
+static bool screenOK,recoverable,asleep;
 static RideCheckpoint pending;
 static Backlight light;
 static uint32_t activity,cellMv;
+static bool cellValid(){return cellMv>=3000 && cellMv<=4350;}
 static String files[4],lastResult;
 static int fileCount,historyOffset;
 enum Page {SPEED,STATS,MAP,FIX,HISTORY,DEVICE,LINK,PAGES};
@@ -49,10 +44,11 @@ static void refreshHistory() {
     if(i>=0 && i<4) files[i]=n+"   "+String((f.size()+1023)/1024)+" KB";
   }
 }
+#include "ui/NoticePopup.h"
 #include "nav/RoadView.h"
 static void mapPage() {
-  if(!demo && city::file && g_course.loaded()){city::draw();return;}
-  if(!demo && !g_course.loaded() && streetmap::nearby())return;
+  if(city::file && g_course.loaded()){city::draw();return;}
+  if(!g_course.loaded() && streetmap::nearby())return;
   if(!g_course.loaded()){
     int n=ride.trackCount();
     if(n<2){
@@ -96,7 +92,7 @@ static void mapPage() {
   for(int y=54;y<202;y+=24) canvas.drawFastHLine(12,y,193,GRID);
   label(19,51,"N",MUTED);
   canvas.fillTriangle(39,43,35,55,43,55,MUTED);
-  const auto& f=demo?preview->fix:ride.state().fix;
+  const auto& f=ride.state().fix;
   auto pos=g_course.toXY(f.latLon());
   int px=X(pos.x),py=Y(pos.y);
   auto path=[](int a,int b,int c,int d,uint16_t color) {
@@ -136,26 +132,27 @@ static void mapPage() {
   canvas.fillRoundRect(12,222,max(6,int(2.94*g_course.progressPct())),6,3,MINT);
 }
 static void dashboard() {
-  if(!screenOK || testing || asleep)return;
+  turnPriority=popupShown=false;
+  if(!screenOK || asleep)return;
   canvas.fillScreen(BG);
-  const auto& s=demo?preview->stats.state():ride.state();
+  const auto& s=ride.state();
   const auto& info=g_sensors.info(SLOT_CSC);
   const char* titles[]={"骑行","统计","路线","定位","历史","设备","无线传输"};
   bool paused=s.status==RideStatus::Paused;
   String title=page==STATS && s.status==RideStatus::Stopped?"骑行总结":titles[page];
   const bool phoneReady=g_phone.connected();
   const auto retained=phoneReady?g_phone.position():PhonePosition{};
-  if(page==FIX && !demo && retained.updating(millis()))title="定位更新中";
+  if(page==FIX && retained.updating(millis()))title="定位更新中";
   label(11,16,title,MINT);
-  String state=demo?"模拟":paused?"已暂停":s.recording?(recorder.active()?"记录 FIT":"仅内存"):recoverable?"待恢复":wheelSource?"CSC":phoneFix.valid?"iPhone GPS":info.connected?"已连接":"待连接";
+  String state=paused?"已暂停":s.recording?(recorder.active()?"记录 FIT":"仅内存"):recoverable?"待恢复":wheelSource?"CSC":phoneFix.valid?"iPhone GPS":info.connected?"已连接":"待连接";
   const uint32_t pin=g_phone.code();
-  const bool showPhone=!demo && !s.recording && !recoverable && !wheelSource && !phoneFix.valid && pin;
+  const bool showPhone=!s.recording && !recoverable && !wheelSource && !phoneFix.valid && pin;
   if(showPhone && !phoneReady){
     label(120,16,"PIN",WHITE,2);
     segment::draw(125,16,String(pin),18,72,WHITE,0);
   }else{
     if(showPhone)state=retained.point.valid?"iPhone GPS":"无有效位置";
-    label(144,16,state,demo||recoverable?GOLD:WHITE,1);
+    label(144,16,state,recoverable?GOLD:WHITE,1);
   }
   char wall[6]="--:--";
   const time_t utc=time(nullptr);
@@ -164,8 +161,8 @@ static void dashboard() {
     snprintf(wall,sizeof wall,"%02u:%02u",minutes/60,minutes%60);
   }
   segment::draw(231,16,wall,20,60);
-  String bat=cellEnabled && cellMv>=3000 && cellMv<=4350?String(curvePct(cellMv))+"%":"USB";
-  label(307,16,bat,cellEnabled && cellMv<3500?GOLD:MUTED,2);
+  String bat=cellValid()?String(curvePct(cellMv))+"%":"--";
+  label(307,16,bat,cellValid() && cellMv<3500?GOLD:MUTED,2);
   if(page==SPEED){
     String speed=String(s.speed*3.6,1);
     segment::draw(137,90,speed,101,251);
@@ -183,13 +180,13 @@ static void dashboard() {
       card(x,y,148,74);label(x+74,y+17,names[i],MUTED,1);
       segment::draw(x+74,y+49,v[i],i<2?36:31,138,i==1?GOLD:WHITE);
     }
-    label(160,216,demo?"模拟数据不保存":lastResult.length()?lastResult:"里程 "+String(s.distance/1000.,3)+" km",MINT,1);
+    label(160,216,lastResult.length()?lastResult:"里程 "+String(s.distance/1000.,3)+" km",MINT,1);
   }else if(page==MAP)mapPage();
   else if(page==FIX){
-    const auto& f=demo?preview->fix:retained.point.valid?retained.point:ride.state().fix;
+    const auto& f=retained.point.valid?retained.point:ride.state().fix;
     if(f.valid){
       card(7,36,306,65);
-      label(23,68,demo?"3D 定位":"定位",MINT);label(142,68,(!demo && retained.point.valid)?String("iPhone"):String(f.numSV)+" SAT",WHITE,1);
+      label(23,68,"定位",MINT);label(142,68,(retained.point.valid)?String("iPhone"):String(f.numSV)+" SAT",WHITE,1);
       label(207,68,"±",MUTED,1);segment::value(299,68,String(f.hAcc,1),"m",22,81,WHITE,2);
       const char* keys[]={"纬度","经度","海拔","航向"};
       String vals[]={String(f.lat,6),String(f.lon,6),isnan(f.altMSL)?String("--"):String(f.altMSL,1),isnan(f.heading)?String("--"):String(f.heading,0)};
@@ -211,10 +208,14 @@ static void dashboard() {
     label(12,51,info.paired?String(info.addr):"CSC  扫描中",MINT);
     label(12,84,"轮周长");segment::value(175,84,String(g_settings.wheelMm),"mm",21,148,MINT);
     label(12,117,"亮度");segment::value(175,117,String(light.pct),"%",21,148,MINT);
-    label(12,150,String("提示音    ")+(soundEnabled?"开":"关"));
-    if(cellEnabled){label(12,183,"电压");segment::value(175,183,String(cellMv),"mV",21,148,MINT);}else label(12,183,"电池        未启用");
+    label(12,150,"提示音    关");
+    if(cellValid()){
+      label(12,183,"电池");
+      segment::value(175,183,String(cellMv),"mV",21,125,MINT);
+      label(307,183,"充电未知",MUTED,2);
+    }else label(12,183,"电池电压无效",MUTED);
     label(12,218,"长按调节亮度",MUTED);
-    label(308,218,EDGE_ENGINEERING?"工程版":"v1.0 (17)",MINT,2);
+    label(308,218,"v" EDGE_RELEASE_LABEL,MINT,2);
   }else{
     if(g_portal.running()){
       label(160,61,"EdgeESP",MINT,1,&fonts::FreeSansBold12pt7b);
@@ -227,5 +228,6 @@ static void dashboard() {
       label(160,178,time(nullptr)>1700000000?"已校时":"时钟未同步",MUTED,1);
     }
   }
+  if(phoneReady)popup(wall);
   canvas.pushSprite(0,0);
 }

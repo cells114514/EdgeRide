@@ -2,10 +2,17 @@
 from pathlib import Path
 import math,json,struct,hashlib
 root=Path(__file__).resolve().parents[1]
-source=(root.parent/'EdgeRide-iOS/EdgeRide/roads.json').read_bytes()
+import argparse
+parser=argparse.ArgumentParser()
+parser.add_argument('--graph',type=Path)
+parser.add_argument('--output',type=Path)
+args=parser.parse_args()
+if args.graph and not args.output:
+    parser.error('--graph requires --output to avoid replacing the built-in map')
+source=(args.graph or root.parent/'EdgeRide-iOS/EdgeRide/roads.json').read_bytes()
 g=json.loads(source)
-points=[(round((x+46000)/2),round((y+30000)/2)) for x,y in g['points']]
-tiles=[bytearray() for _ in range(64*64)]
+points=[(round((x+65536)/2),round((y+98304)/2)) for x,y in g['points']]
+tiles=[bytearray() for _ in range(128*192)]
 for name,k,d,i,nodes in g['ways']:
     a=points[nodes[0]]
     tile=None
@@ -18,8 +25,8 @@ for name,k,d,i,nodes in g['ways']:
             if (x,y)==a:continue
             if tile is None or not (0<=x-ox<1024 and 0<=y-oy<1024):
                 col,row=a[0]//512,a[1]//512
-                assert 0<=col<64 and 0<=row<64
-                tile=tiles[row*64+col]
+                assert 0<=col<128 and 0<=row<192
+                tile=tiles[row*128+col]
                 ox=col*512-256;oy=row*512-256
                 tile.extend(((a[0]-ox)|((a[1]-oy)<<10)|(k<<20)|(1<<23)).to_bytes(3,'little'))
             assert 0<=x-ox<1024 and 0<=y-oy<1024
@@ -29,6 +36,11 @@ off=[0]
 for t in tiles:
     assert not t or t[2]&128
     off.append(off[-1]+len(t))
-data=struct.pack('<4097I',*off)+b''.join(tiles)
+data=struct.pack('<24577I',*off)+b''.join(tiles)
 print(len(data),max(map(len,tiles)),hashlib.sha256(source).hexdigest())
-(root/'include/zhuhai.bin').write_bytes(data)
+if not args.output:
+    (root/'include/guangzhou.bin').write_bytes(data)
+import zlib
+dest=args.output or root.parent/'Guangzhou/maps/guangzhou.gzm'
+dest.parent.mkdir(parents=True,exist_ok=True)
+dest.write_bytes(struct.pack('<4sII',b'GZM1',len(data),zlib.crc32(data))+data)

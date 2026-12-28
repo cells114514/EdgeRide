@@ -16,7 +16,7 @@ struct {RideStatus status;} s;
 struct {PhonePosition pos; bool connected(){return true;} PhonePosition position(){return pos;}} g_phone;
 uint32_t now;
 uint32_t millis(){return now;}
-String header(int page,bool demo=false){
+String header(int page){
 """+src[src.index('  const char* titles[]'):src.index('  label(11,16,title,MINT)')]+"""
  return title;
 }
@@ -28,7 +28,6 @@ int main(){
    for(auto t:{5000,19999,20000,30000,60000}){
     now=start+t;
     assert(header(page)==(page==FIX && t>=20000?"定位更新中":title));
-    assert(header(page,true)==title);
    }
   }
   g_phone.pos.point.lastUpdateMs=now;

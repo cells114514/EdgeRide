@@ -3,21 +3,34 @@ import Foundation
 enum LocalRouter {
     // Only one graph search in memory at a time, including automatic reroutes.
     static let queue = DispatchQueue(label: "EdgeRide.route", qos: .userInitiated)
+    static func options(_ graph:RoadGraph,_ start:XY,_ end:XY,heading:Double?,
+                        preferBRouter:Bool,directory:URL? = Bundle.main.url(forResource:"BRouter",withExtension:nil))->[RideMode:RidePath]{
+        if preferBRouter {
+            if let route=plan(graph,start,end,heading:heading,directory:directory){return [.smart:route]}
+            if let route=graph.plan(start,end,mode:.smart,heading:heading){return [.smart:route]}
+        } else {
+            let routes=graph.alternatives(start,end,heading:heading)
+            if !routes.isEmpty{return routes}
+            if let route=plan(graph,start,end,heading:heading,directory:directory){return [.smart:route]}
+        }
+        return [:]
+    }
+
     static func plan(_ graph:RoadGraph, _ start:XY, _ end:XY, heading:Double?,
                      directory:URL? = Bundle.main.url(forResource:"BRouter",withExtension:nil)) -> RidePath? {
         guard let directory else {return nil}
         var buffer = [Double](repeating:0,count:16000)
         var length = 0.0
         let count = Int(edge_route(directory.path,
-            113.5+Double(start.x)/103100,22.2+Double(start.y)/110750,
-            113.5+Double(end.x)/103100,22.2+Double(end.y)/110750,
+            graph.city.longitude(start),graph.city.latitude(start),
+            graph.city.longitude(end),graph.city.latitude(end),
             heading ?? -1,&buffer,8000,&length))
         guard (2...8000).contains(count),length.isFinite,length>1,length<1_000_000 else{return nil}
         var points = [XY]()
         for i in 0..<count {
             let lat=buffer[i*2+1],lon=buffer[i*2]
-            guard (21.93...22.43).contains(lat),(113.06...113.69).contains(lon) else{return nil}
-            let p=XY.gps(lat,lon)
+            guard graph.city.contains(lat,lon) else{return nil}
+            let p=graph.city.point(lat,lon)
             if p != points.last {points.append(p)}
         }
         guard points.count>1,let first=points.first,let last=points.last else{return nil}
@@ -70,7 +83,7 @@ enum LocalRouter {
             if names.last != name {names.append(name);lens.append(0)}
             lens[lens.count-1]+=p.distance(q)
         }
-        // EM2 uses cumulative distances on the integer display grid.
+        // GZ2 uses cumulative distances on the integer display grid.
         var sum=0.0
         let lengths=lens.map{d -> Int in
             let prev=Int(sum.rounded());sum+=d;return Int(sum.rounded())-prev

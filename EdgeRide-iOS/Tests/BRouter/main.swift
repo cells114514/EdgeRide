@@ -1,7 +1,7 @@
 import Foundation
 let dir=URL(fileURLWithPath:"EdgeRide/BRouter")
 let g=try RoadGraph(URL(fileURLWithPath:"EdgeRide/roads.json"))
-let pairs=try JSONDecoder().decode([[XY]].self,from:Data(contentsOf:URL(fileURLWithPath:"../Zhuhai/pairs.json")))
+let pairs=try JSONDecoder().decode([[XY]].self,from:Data(contentsOf:URL(fileURLWithPath:"../Guangzhou/pairs.json")))
 var passed=0
 for (i,p) in pairs.enumerated(){
     let now=Date()

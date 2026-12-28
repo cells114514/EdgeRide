@@ -44,12 +44,11 @@ static void makeName(char* out, size_t n, uint32_t unixTime, const char* ext) {
   }
 }
 
-bool Recorder::startRide(const RideState& s, bool bench) {
+bool Recorder::startRide(const RideState& s) {
   if (!_mounted || _active) return false;
 
   uint32_t t = s.fix.timeValid ? s.fix.unixTime : 0;
-  if (bench) strcpy(_fitPath, "/edge-test.fit");
-  else makeName(_fitPath, sizeof(_fitPath), t, "fit");
+  makeName(_fitPath, sizeof(_fitPath), t, "fit");
   #if EDGE_GPS || defined(ES3N28P)
   strlcpy(_gpxPath,_fitPath,sizeof _gpxPath);
   strcpy(strrchr(_gpxPath,'.'),".gpx");
@@ -64,7 +63,7 @@ bool Recorder::startRide(const RideState& s, bool bench) {
   _enc.begin(_fit, t ? t : 946684800UL);   // fall back to 2000-01-01
 
   #if EDGE_GPS || defined(ES3N28P)
-  if (!bench && !SD.exists(_gpxPath)) _gpx = SD.open(_gpxPath, FILE_WRITE);
+  if (!SD.exists(_gpxPath)) _gpx = SD.open(_gpxPath, FILE_WRITE);
   if (!_gpx) _gpxPath[0]=0;
   #endif
   _lastPoint=0;
@@ -197,28 +196,6 @@ void Recorder::writeCheckpoint(const RideState& s) {
   }
   c->~RideCheckpoint();
   free(c);
-}
-
-// Controlled interruption of the isolated SD test only, no real ride involved.
-bool Recorder::exerciseRecovery(RideComputer& rc) {
-  if(!_active || strcmp(_fitPath,"/edge-test.fit") || _records!=1)return false;
-  _fit.flush();
-  writeCheckpoint(rc.state());
-  _fit.close();
-  _active=false;
-  File f=SD.open("/edge-test.rst",FILE_READ);
-  auto* c=new(std::nothrow) RideCheckpoint();
-  if(!c)return false;
-  bool ok=f && f.size()==sizeof(*c) && f.read((uint8_t*)c,sizeof(*c))==sizeof(*c)
-      && checkpointValid(*c) && !memcmp(c->fitPath,"/edge-test.fit",15) && !c->gpxPath[0];
-  f.close();
-  if(ok && resumeRide(*c)){
-    rc.restore(c->state,c->profile);
-    ok=rc.state().status==RideStatus::Paused && fabs(rc.state().distance-4.2)<0.001;
-    rc.resume();
-  }else ok=false;
-  delete c;
-  return ok;
 }
 
 bool Recorder::findCheckpoint(RideCheckpoint& out) {
