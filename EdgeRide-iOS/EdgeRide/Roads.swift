@@ -1,11 +1,56 @@
 import Foundation
 
+struct RideCity:Hashable,Identifiable {
+    let id:String,rawValue:String
+    let lon,lat,sx,sy,west,south,east,north:Double
+    let slot:Int
+    var folder:String? {slot==0 ? nil:"Regions/"+id}
+    static func parse(_ csv:String)->[RideCity] {
+        var result=[RideCity]()
+        for row in csv.split(whereSeparator:{$0.isNewline}) where !row.hasPrefix("#") {
+            let f=row.split(separator:",",omittingEmptySubsequences:false).map(String.init)
+            guard f.count==11,(1...24).contains(f[0].utf8.count),
+                  f[0].allSatisfy({"abcdefghijklmnopqrstuvwxyz0123456789_-".contains($0)}),
+                  (1...18).contains(f[1].utf8.count),let code=Int(f[10]),(0...127).contains(code),
+                  !result.contains(where:{$0.id==f[0] || $0.slot==code}) else{continue}
+            let v=f[2...9].compactMap{Double($0)}
+            guard v.count==8,v.allSatisfy({$0.isFinite}) else{continue}
+            let c=RideCity(id:f[0],rawValue:f[1],lon:v[0],lat:v[1],sx:v[2],sy:v[3],
+                           west:v[4],south:v[5],east:v[6],north:v[7],slot:code)
+            guard c.west >= -180,c.east<=180,c.south >= -90,c.north<=90,c.west<c.east,c.south<c.north,
+                  c.contains(c.lat,c.lon),(1000...120000).contains(c.sx),(100000...120000).contains(c.sy),
+                  (c.lon-c.west)*c.sx<=65536,(c.east-c.lon)*c.sx<65536,
+                  (c.lat-c.south)*c.sy<=98304,(c.north-c.lat)*c.sy<98304 else{continue}
+            result.append(c)
+            if result.count==32 {break}
+        }
+        return result
+    }
+    static let allCases:[RideCity] = {
+#if os(iOS)
+        guard let url=Bundle.main.url(forResource:"cities",withExtension:"csv") else{return []}
+#else
+        let url=URL(fileURLWithPath:"../MultiCity/maps/cities.csv")
+#endif
+        return parse((try? String(contentsOf:url,encoding:.utf8)) ?? "")
+    }()
+    static let initial=allCases.first ?? RideCity(id:"",rawValue:"无离线地区",lon:0,lat:0,sx:1,sy:1,west:0,south:0,east:0,north:0,slot:-1)
+    static func region(_ slot:Int)->RideCity? {allCases.first{$0.slot==slot}}
+    func contains(_ y:Double,_ x:Double)->Bool {x>=west && x<=east && y>=south && y<=north}
+    static func locate(_ y:Double,_ x:Double)->RideCity? {allCases.first{$0.contains(y,x)}}
+    func point(_ y:Double,_ x:Double)->XY {
+        XY(Int(((x-lon)*sx).rounded()),Int(((y-lat)*sy).rounded()))
+    }
+    func latitude(_ p:XY)->Double {lat+Double(p.y)/sy}
+    func longitude(_ p:XY)->Double {lon+Double(p.x)/sx}
+}
+
 struct XY: Codable, Hashable {
     let x:Int, y:Int
     init(_ x:Int,_ y:Int){self.x=x;self.y=y}
     func distance(_ p:XY)->Double { hypot(Double(x-p.x),Double(y-p.y)) }
     static func gps(_ lat:Double,_ lon:Double)->XY {
-        XY(Int(((lon-113.55)*102300).rounded()),Int(((lat-23.35)*110750).rounded()))
+        RideCity.initial.point(lat,lon)
     }
 }
 struct Road: Decodable {
@@ -57,7 +102,9 @@ private struct Heap {
 final class RoadGraph {
     let points:[XY], ways:[Road]
     private var links:[[Link]], turns=[Int:[[Int]]]()
-    init(_ url:URL)throws {
+    let city:RideCity
+    init(_ url:URL,city:RideCity = .initial)throws {
+        self.city=city
         struct File:Decodable {let points:[[Int]],ways:[Road],blocked:[Int],turns:[[Int]]}
         let file=try JSONDecoder().decode(File.self,from:Data(contentsOf:url))
         points=file.points.map{XY($0[0],$0[1])};ways=file.ways
@@ -216,7 +263,7 @@ extension RoadGraph {
         // GZ2 footer: update flag, cumulative start metres + UTF-8 names, byte length.
         var footer=Data()
         if names {
-            footer.append(reroute ? 1:0)
+            footer.append(UInt8((city.slot << 1) + (reroute ? 1:0)))
             var metres=0
             for (name,length) in zip(ride.streets,ride.lengths) {
                 var label=String(name.prefix(8))
@@ -235,7 +282,8 @@ extension RoadGraph {
         if names {body.append(footer);put(footer.count)}
         var hash:UInt32=2166136261
         for byte in body {hash=(hash ^ UInt32(byte)) &* 16777619}
-        var file=Data((names ? "GZ2!":"GZ1!").utf8)
+        guard names || city.slot == 0 else{return nil}
+        var file=Data((city.slot>1 ? "MC2!" : city.slot==1 ? "ZH2!" : names ? "GZ2!":"GZ1!").utf8)
         for n in [UInt32(body.count),hash] {
             for i in 0..<4 {file.append(UInt8(truncatingIfNeeded:n>>(i*8)))}
         }
@@ -279,8 +327,16 @@ struct Deviation {
 
 // The preview retains its background. Only omit it on a matching local map.
 enum MapTransfer {
+    static func region(_ packet:Data)->RideCity? {
+        guard packet.count>=31 else{return nil}
+        let n=Int(packet[packet.count-2])+256*Int(packet[packet.count-1])
+        guard n>=7,n<=packet.count-24 else{return nil}
+        let slot=Int(packet[packet.count-2-n]>>1)
+        guard packet.prefix(4)==Data((slot==0 ? "GZ2!":slot==1 ? "ZH2!":"MC2!").utf8) else{return nil}
+        return RideCity.region(slot)
+    }
     static func compact(_ packet:Data)->Data {
-        guard packet.count>=23,packet.prefix(4)==Data("GZ2!".utf8) else{return packet}
+        guard region(packet) != nil else{return packet}
         let first=14+4*(Int(packet[12])+256*Int(packet[13]))
         let tail=2+Int(packet[packet.count-2])+256*Int(packet[packet.count-1])
         guard first+tail<packet.count,(packet.count-first-tail)%9==0 else{return packet}

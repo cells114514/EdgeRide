@@ -17,7 +17,7 @@ inline const uint8_t* roadsEnd(const uint8_t* p){
  return p[2]=='2'?end-2-u16(end-2):end;
 }
 inline bool valid(const uint8_t* p,size_t size){
- if(!p || size<22 || size>limit || (memcmp(p,"GZ1!",4) && memcmp(p,"GZ2!",4)) || u32(p+4)!=size-12)return false;
+ if(!p || size<22 || size>limit || (memcmp(p,"GZ1!",4) && memcmp(p,"GZ2!",4) && memcmp(p,"ZH2!",4) && memcmp(p,"MC2!",4)) || u32(p+4)!=size-12)return false;
  uint32_t h=2166136261U;
  for(size_t i=12;i<size;i++)h=(h^p[i])*16777619U;
  size_t n=u16(p+12);
@@ -28,7 +28,7 @@ inline bool valid(const uint8_t* p,size_t size){
  size_t len=u16(p+size-2);
  if(len<7 || len>size-base-2 || (size-base-2-len)%9)return false;
  auto start=p+size-2-len;
- if(start[0]>1)return false;
+ if(p[0]=='M' ? (start[0]>>1)<2 : (start[0]>>1)!=(p[0]=='Z'?1:0))return false;
  size_t pos=1;uint32_t last=0;
  while(pos<len){
    if(len-pos<5)return false;

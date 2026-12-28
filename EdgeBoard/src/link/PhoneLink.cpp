@@ -10,7 +10,7 @@ static PhoneGps gpsStream;
 static QueueHandle_t commands,clockQueue,lightQueue;
 static SemaphoreHandle_t guard;
 static NimBLECharacteristic* state;
-static volatile bool localRoads=false,roadNames=false,diagnosticsEnabled=false,extended=false,linked=false;
+static volatile bool regionsUI=false,dualCity=false,localRoads=false,roadNames=false,diagnosticsEnabled=false,extended=false,linked=false;
 static uint32_t pin;
 class ServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* srv,ble_gap_conn_desc* d) override {
@@ -25,7 +25,7 @@ class ServerCb : public NimBLEServerCallbacks {
   }
   void onDisconnect(NimBLEServer*) override {
     notice::stop();
-    localRoads=false;roadNames=false;diagnosticsEnabled=false;extended=false;linked=false;navrx::reset();
+    regionsUI=dualCity=false;localRoads=false;roadNames=false;diagnosticsEnabled=false;extended=false;linked=false;navrx::reset();
     xSemaphoreTake(guard,portMAX_DELAY);
     gpsStream.reset();xQueueReset(commands);
     xSemaphoreGive(guard);
@@ -49,6 +49,12 @@ class RxCb : public NimBLECharacteristicCallbacks {
       if(lightQueue && value.valid())xQueueOverwrite(lightQueue,&value);
       return;
     }
+#if MULTI_SD
+#if MULTI_SD
+    if(v=="UI20"){regionsUI=roadNames=extended=diagnosticsEnabled=true;return;}
+#endif
+    if(v=="UI17"){dualCity=roadNames=extended=diagnosticsEnabled=true;return;}
+#endif
     if(v=="UI15"){localRoads=true;roadNames=extended=diagnosticsEnabled=true;return;}
 
     if(v=="UI5" || v=="UI9"){diagnosticsEnabled=v=="UI9";extended=true;return;}
@@ -145,7 +151,9 @@ void PhoneLink::status(bool recording,bool sd,bool fix,bool wheel,bool demo,Back
   snprintf(s,sizeof s,"G1:%u",recording+2*sd+4*fix+8*wheel+16*demo+light.packed()+(1U<<13)+(uint32_t(routeStamp)<<14));
   if(extended)strcat(s,details);
   if(diagnosticsEnabled)diagnostics(s+strlen(s),sizeof(s)-strlen(s));
-  if(roadNames)strcat(s,localRoads && mapReady?",15":",16");
+  if(regionsUI)snprintf(s+strlen(s),sizeof(s)-strlen(s),",%d",mapSlot<0?1128:1000+mapSlot);
+  else if(dualCity)strcat(s,mapReady?",17":mapSlot==1?",18":",19");
+  else if(roadNames)strcat(s,localRoads && mapReady?",15":",16");
   state->setValue((const uint8_t*)s,strlen(s));
 }
 

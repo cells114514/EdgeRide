@@ -301,6 +301,25 @@ void loop() {
   }
   int cmd=Serial.read();
   g_portal.handle();
+  if(g_portal.historyChanged){
+    g_portal.historyChanged=false;historyOffset=0;refreshHistory();
+    recoverable=recorder.findCheckpoint(pending);
+  }
+#if MULTI_SD
+  if(!g_portal.running() && !demo && !testing){
+    static uint32_t lastMapCheck=0;
+    if(now-lastMapCheck>=200){
+      lastMapCheck=now;
+      const auto fix=g_phone.position().point;
+      if(city::file || (fix.valid && now-fix.lastUpdateMs<15000))
+        atlas::select(fix.lon,fix.lat,city::file!=nullptr,now,city::slot());
+      else atlas::candidate=-1;
+    }
+    atlas::step(now);
+    g_phone.mapReady=atlas::routeReady();
+    g_phone.mapSlot=atlas::active<0?-1:atlas::regions[atlas::active].slot;
+  }
+#endif
   PhoneClock clockPacket;
   if(g_phone.takeClock(clockPacket)){
     uint32_t elapsed=millis()-clockPacket.received;
@@ -403,7 +422,7 @@ void loop() {
   if(g_phone.takeRoute(incoming)){
     if(demo || testing || g_portal.running())free(incoming);
     else {
-      bool automatic=incoming && incoming[2]=='2' && navrx::roadsEnd(incoming)[0]==1;
+      bool automatic=incoming && incoming[2]=='2' && (navrx::roadsEnd(incoming)[0]&1);
       bool wasOverview=city::overview;
       bool ok=city::install(incoming,idle);
       if(ok && automatic)city::overview=wasOverview;

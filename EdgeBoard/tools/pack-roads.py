@@ -2,7 +2,14 @@
 from pathlib import Path
 import math,json,struct,hashlib
 root=Path(__file__).resolve().parents[1]
-source=(root.parent/'EdgeRide-iOS/EdgeRide/roads.json').read_bytes()
+import argparse
+parser=argparse.ArgumentParser()
+parser.add_argument('--graph',type=Path)
+parser.add_argument('--output',type=Path)
+args=parser.parse_args()
+if args.graph and not args.output:
+    parser.error('--graph requires --output to avoid replacing the built-in map')
+source=(args.graph or root.parent/'EdgeRide-iOS/EdgeRide/roads.json').read_bytes()
 g=json.loads(source)
 points=[(round((x+65536)/2),round((y+98304)/2)) for x,y in g['points']]
 tiles=[bytearray() for _ in range(128*192)]
@@ -31,8 +38,9 @@ for t in tiles:
     off.append(off[-1]+len(t))
 data=struct.pack('<24577I',*off)+b''.join(tiles)
 print(len(data),max(map(len,tiles)),hashlib.sha256(source).hexdigest())
-(root/'include/guangzhou.bin').write_bytes(data)
+if not args.output:
+    (root/'include/guangzhou.bin').write_bytes(data)
 import zlib
-dest=root.parent/'Guangzhou/maps'
-dest.mkdir(parents=True,exist_ok=True)
-(dest/'guangzhou.gzm').write_bytes(struct.pack('<4sII',b'GZM1',len(data),zlib.crc32(data))+data)
+dest=args.output or root.parent/'Guangzhou/maps/guangzhou.gzm'
+dest.parent.mkdir(parents=True,exist_ok=True)
+dest.write_bytes(struct.pack('<4sII',b'GZM1',len(data),zlib.crc32(data))+data)

@@ -9,6 +9,12 @@ int main(int argc,char** argv){
   std::ifstream f(argv[i],std::ios::binary);
   std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(f),{});
   assert(valid(bytes.data(),bytes.size()));
+  if(bytes[2]=='2'){
+    auto wrongCity=bytes;
+    bool zh=bytes[0]=='Z';
+    wrongCity[0]=zh?'G':'Z';wrongCity[1]=zh?'Z':'H';
+    assert(!valid(wrongCity.data(),wrongCity.size()));
+  }
   for(int len:{16,176})for(int mode:{0,1,2}){
    int index=0;
    for(size_t j=0;j<bytes.size();j+=len,index++){

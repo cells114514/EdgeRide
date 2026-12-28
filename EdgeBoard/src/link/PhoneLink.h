@@ -6,6 +6,7 @@ enum class PhoneCommand : uint8_t {None,Start,Stop,Speed,Fix,Track,Recall,Play,O
 class PhoneLink {
 public:
   bool mapReady=false;
+  int mapSlot=-1;
   char details[120]={};
   volatile uint32_t lastBytes=0,lastDuration=0;
   uint16_t routeStamp=0;

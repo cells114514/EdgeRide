@@ -1,10 +1,14 @@
 #pragma once
 #include "link/NavTransfer.h"
 #include "GuangzhouSample.h"
+#include "GzStorage.h"
 namespace city {
 using navrx::u16;
 using navrx::u32;
 static uint8_t* file=nullptr;
+struct Projection {int slot;double lon,lat,sx,sy;const char* name;};
+static Projection projection{};
+static int slot(){return projection.slot;}
 static size_t written=0;
 static File out;
 static uint32_t updated=0;
@@ -23,18 +27,28 @@ static void stop(){
 }
 static bool install(uint8_t* p,bool cache){
   if(!p){stop();return false;}
+  int code=p[2]=='2'?navrx::roadsEnd(p)[0]>>1:0;
+  Projection next{0,113.55,23.35,102300,110750,"Guangzhou"};
+#if MULTI_SD
+  int idx=atlas::bySlot(code);
+  if(idx>=0){
+    const auto& r=atlas::regions[idx];
+    next={code,r.lon,r.lat,r.sx,r.sy,r.id};
+  }else
+#endif
+  if(code!=0){free(p);return false;}
   int n=u16(p+12);
   auto tp=(TrackPoint*)ps_malloc(sizeof(TrackPoint)*n);
   if(!tp){free(p);return false;}
   for(int i=0;i<n;i++){
     auto q=p+14+4*i;
-    tp[n-1-i]={float(23.35+north(q)/110750.),float(113.55+east(q)/102300.)};
+    tp[n-1-i]={float(next.lat+north(q)/next.sy),float(next.lon+east(q)/next.sx)};
   }
   stop();
-  bool ok=g_course.buildFromTrack(tp,n,"Guangzhou");
+  bool ok=g_course.buildFromTrack(tp,n,next.name);
   free(tp);
   if(!ok){free(p);return false;}
-  file=p;
+  projection=next;file=p;
   if(cache && recorder.mounted())out=SD.open("/gz-stage.tmp",FILE_WRITE);
   return true;
 }
@@ -80,7 +94,7 @@ static void update(const GpsFix& f){
     auto a=pts[i].latLon(),b=pts[i+1].latLon();
     float t=(simulated-pts[i].dist)/max(.01f,pts[i+1].dist-pts[i].dist);
     cursor.lat=a.lat+t*(b.lat-a.lat);cursor.lon=a.lon+t*(b.lon-a.lon);
-    heading=atan2((b.lon-a.lon)*102300,(b.lat-a.lat)*110750)*180/PI;
+    heading=atan2((b.lon-a.lon)*projection.sx,(b.lat-a.lat)*projection.sy)*180/PI;
     joined=true;g_course.update(cursor,dt,heading);return;
   }
   if(sampleOnly || !file)return;
@@ -115,6 +129,7 @@ static void streetStrip(const uint8_t* start,bool live){
 }
 }
 #include "nav/CityMap.h"
+#include "GzStorage.h"
 namespace city {
 static void draw(){
   int n=u16(file+12);
@@ -124,7 +139,7 @@ static void draw(){
   bool stale=live && !playing && millis()-updated>=20000U;
   bool follow=live && joined && !far && !overview;
   bool fresh=playing || (!sampleOnly && phoneFix.valid);
-  float px=live?(cursor.lon-113.55)*102300:east(first),py=live?(cursor.lat-23.35)*110750:north(first);
+  float px=live?(cursor.lon-projection.lon)*projection.sx:east(first),py=live?(cursor.lat-projection.lat)*projection.sy:north(first);
   float mx=follow?px:east(first),my=follow?py:north(first);
   float a=follow && !northUp?heading*PI/180:0;
   const auto* turn=g_course.nextTurn();
@@ -156,7 +171,13 @@ static void draw(){
   canvas.fillRect(0,34,320,169,CARD);
   const uint16_t ink[]={0x3209,0x632d,0x52ec,0x426a,0x248d,0x3269};
   auto end=navrx::roadsEnd(file);
-  if(end==first+4*n)streetmap::paint(mx,my,c,s,center,scale);
+  bool useLocalMap=end==first+4*n;
+#if MULTI_SD
+  useLocalMap=useLocalMap && atlas::routeReady(slot());
+#else
+  useLocalMap=useLocalMap && slot()==0;
+#endif
+  if(useLocalMap)streetmap::paint(mx,my,c,s,center,scale);
   int x,y,u,v;
   for(auto p=first+4*n;p+9<=end;p+=9){
     project(p+1,x,y);project(p+5,u,v);

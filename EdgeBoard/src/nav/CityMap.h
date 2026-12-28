@@ -43,8 +43,18 @@ static bool nearby(){
   auto retained=g_phone.position();
   const auto& f=retained.point;
   if(!f.valid){segments=0;return false;}
+#if MULTI_SD
+  const auto* region=atlas::active<0?nullptr:&atlas::regions[atlas::active];
+  bool covered=region && region->covers(f.lon,f.lat);
+  double sx=covered?region->sx:102300,sy=covered?region->sy:110750;
+  float mx=covered?(f.lon-region->lon)*sx:0,my=covered?(f.lat-region->lat)*sy:0;
+  const char* title=covered?region->label:"周边地图";
+#else
+  constexpr double sx=102300,sy=110750;
+  const char* title="周边地图";
   bool covered=f.lat>=22.48 && f.lat<=24.22 && f.lon>=112.92 && f.lon<=114.18;
   float mx=(f.lon-113.55)*102300,my=(f.lat-23.35)*110750;
+#endif
   uint32_t age=millis()-f.lastUpdateMs;
   bool moving=isfinite(f.heading) && f.speed>=1.5f;
   bool up=!city::northUp && !city::overview && moving;
@@ -53,16 +63,27 @@ static bool nearby(){
   float c=cosf(angle)*scale,s=sinf(angle)*scale;
   int cy=up?143:118;
   canvas.fillRect(0,0,197,33,BG);
-  label(10,16,retained.updating(millis())?"定位更新中":"周边地图",MINT);
+  label(10,16,retained.updating(millis())?"定位更新中":title,MINT);
   label(188,16,age>=15000?"上次位置":String("±")+int(f.hAcc)+" m",age>=5000?GOLD:WHITE,2);
   canvas.setClipRect(0,34,320,169);
   canvas.fillRect(0,34,320,169,CARD);
   segments=covered?paint(mx,my,c,s,cy,scale):0;
+#if MULTI_SD
+  if(!segments){
+    String message="超出地图范围";
+    if(covered)message="附近暂无道路数据";
+    else if(!atlas::count)message="请检查 SD 卡地图目录";
+    else if(atlas::buf)message=String(atlas::regions[atlas::target].label)+" 加载 "+int(100*atlas::pos/atlas::len)+"%";
+    else if(atlas::candidate>=0)message=atlas::target!=atlas::candidate?"正在切换地图":"地图加载失败";
+    label(160,58,message,GOLD,1);
+  }
+#else
   if(!segments)label(160,58,!gz_tiles?"广州地图未加载":covered?"附近暂无道路数据":"超出广州地图范围",GOLD,1);
+#endif
   auto track=ride.track();
   int lastX=0,lastY=0;
   for(int i=0;i<ride.trackCount();++i){
-    float dx=(track[i].lon-f.lon)*102300,dy=(track[i].lat-f.lat)*110750;
+    float dx=(track[i].lon-f.lon)*sx,dy=(track[i].lat-f.lat)*sy;
     int x=160+int(c*dx-s*dy),y=cy-int(s*dx+c*dy);
     if(i && max(x,lastX)>=0 && min(x,lastX)<320 && max(y,lastY)>=34 && min(y,lastY)<203)
       canvas.drawLine(lastX,lastY,x,y,MINT);

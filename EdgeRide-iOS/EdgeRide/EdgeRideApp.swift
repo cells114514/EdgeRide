@@ -13,6 +13,11 @@ struct Dashboard: View {
     @ObservedObject var link: Bridge
     @Environment(\.scenePhase) var phase
     @State private var tab=0
+    @AppStorage("pendingRidePlace") private var pending=""
+    private func takePlace(){
+        guard !pending.isEmpty else{return}
+        link.importText=pending;pending="";tab=1
+    }
     @State private var endRide=false
     private var hasFix:Bool {link.flags & 4 != 0}
     private var csc:Bool {link.flags & 8 != 0}
@@ -64,7 +69,7 @@ struct Dashboard: View {
                         Text("位置共享与骑行记录独立。锁屏前先开启共享，结束记录后再停止共享。").font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Text("连接后可共享位置、控制记录和查看实时数据。")
-                        Button("离线规划广州路线"){tab=1}.buttonStyle(.bordered)
+                        Button("离线规划骑行路线"){tab=1}.buttonStyle(.bordered)
                     }
                 }.padding()
             }.navigationTitle("骑行")
@@ -79,7 +84,7 @@ struct Dashboard: View {
                 VStack(alignment:.leading,spacing:18){
                     Label(link.message,systemImage:"bicycle")
                     if !link.selected {
-                        Text("打开码表，选择下方设备。首次连接时在系统弹窗输入码表上显示的配对码。")
+                        Text("系统蓝牙已连接时也可在下方选择码表。首次验证后将自动重连。")
                             .foregroundStyle(.secondary)
                         Button("搜索附近的码表") { link.scan() }.buttonStyle(.borderedProminent)
                         ForEach(link.devices, id: \.identifier) { p in
@@ -116,11 +121,14 @@ struct Dashboard: View {
     var body:some View {
         TabView(selection:$tab){
             ride.tabItem{Label("骑行",systemImage:"bicycle")}.tag(0)
-            NavigationLab(link:link).tabItem{Label("导航",systemImage:"location.north.fill")}.tag(1)
-            StreetMap(link:link,tab:$tab).tabItem{Label("地图",systemImage:"map.fill")}.tag(2)
+            NavigationLab(link:link).tabItem{Label("地图",systemImage:"map.fill")}.tag(1)
+            RideHistory(link:link).tabItem{Label("记录",systemImage:"clock.arrow.circlepath")}.tag(2)
             device.tabItem{Label("设备",systemImage:"sensor.fill")}.tag(3)
         }.tint(.mint)
         .onReceive(timer){_ in if phase == .active && link.ready && !link.transferring {link.refresh()}}
+        .onAppear{takePlace()}
+        .onChange(of:pending){_ in takePlace()}
+        .onChange(of:phase){if $0 == .active {link.resumeBluetooth();takePlace()}}
         .onOpenURL{url in
             guard url.scheme=="edgeride",url.host=="navigate",
                 let text=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first(where:{$0.name=="text"})?.value,

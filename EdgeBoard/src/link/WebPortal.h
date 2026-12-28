@@ -5,6 +5,7 @@
 // Local AP with a new key per session, FIT download and browser UTC sync.
 class WebPortal {
  public:
+  bool historyChanged=false;
   char password[13] = {};
   void begin(RideComputer* rc);
   void toggle();

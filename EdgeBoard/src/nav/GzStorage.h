@@ -1,7 +1,9 @@
 #pragma once
 #include "GzFormat.h"
 static uint32_t gzBytes=0,gzTime=0;
-#if GZ_SD
+#if MULTI_SD
+#include "MultiMap.h"
+#elif GZ_SD
 #include <esp_rom_crc.h>
 static const uint8_t* gz_tiles=nullptr;
 static const char* loadGz(){
@@ -37,5 +39,10 @@ static const char* loadGz(){
 #endif
 static const char* gzStatus="init";
 static void reportGz(){
+#if MULTI_SD
+ Serial.printf("SD cities=%d active=%s target=%s status=%s read=%u/%u\n",atlas::count,
+   atlas::active<0?"-":atlas::regions[atlas::active].id,
+   atlas::target<0?"-":atlas::regions[atlas::target].id,atlas::status,unsigned(atlas::pos),unsigned(atlas::len));
+#endif
  Serial.printf("GZ map=%s bytes=%u loadMs=%u freePSRAM=%u\n",gzStatus,gzBytes,gzTime,ESP.getFreePsram());
 }
