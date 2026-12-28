@@ -130,6 +130,7 @@ static void draw(){
   const auto* turn=g_course.nextTurn();
   float next=turn?g_course.distanceToNextTurn():g_course.distanceRemaining();
   bool near=fresh && follow && !g_course.offCourse() && next<100;
+  turnPriority=near;
   float scale=zoom==1?1.1f:zoom==2?.26f:near?1.1f:.52f;
   bool names=file[2]=='2';
   int center=follow && !northUp?(names?142:151):(names?105:119);

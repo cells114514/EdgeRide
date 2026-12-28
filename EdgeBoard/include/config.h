@@ -9,6 +9,9 @@
 // ---------------------------------------------------------------------------
 
 #ifdef ES3N28P
+// Shared with ES8311 SCL/SDA. Keep audio I2C disabled.
+#define BTN_NEXT_PIN 15
+#define BTN_PREV_PIN 16
 #define LCD_CS 10
 #define LCD_RS 46
 #define LCD_BL 45

@@ -3,6 +3,7 @@
 #include "link/PhoneLink.h"
 #include "config.h"
 #include <NimBLEDevice.h>
+#include "Ancs.h"
 #include "NavTransfer.h"
 PhoneLink g_phone;
 static PhoneGps gpsStream;
@@ -15,12 +16,15 @@ class ServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* srv,ble_gap_conn_desc* d) override {
     // Keep the PIN visible until the phone completes secure pairing.
     linked=d->sec_state.encrypted && d->sec_state.authenticated;
+    if(linked)notice::start(d->conn_handle);
     srv->updateConnParams(d->conn_handle,24,40,0,400);
   }
   void onAuthenticationComplete(ble_gap_conn_desc* d) override {
     linked=d->sec_state.encrypted && d->sec_state.authenticated;
+    if(linked)notice::start(d->conn_handle);
   }
   void onDisconnect(NimBLEServer*) override {
+    notice::stop();
     localRoads=false;roadNames=false;diagnosticsEnabled=false;extended=false;linked=false;navrx::reset();
     xSemaphoreTake(guard,portMAX_DELAY);
     gpsStream.reset();xQueueReset(commands);
@@ -68,6 +72,8 @@ class RxCb : public NimBLECharacteristicCallbacks {
         v=="WIDE"?PhoneCommand::Wide:
         v=="STATS"?PhoneCommand::Stats:
         v=="HISTORY"?PhoneCommand::History:
+        v=="DEVICE"?PhoneCommand::DevicePage:
+        v=="LINK"?PhoneCommand::LinkPage:
         v=="PAUSE"?PhoneCommand::Pause:
         v=="RESUME"?PhoneCommand::Resume:
         v=="START"?PhoneCommand::Start:v=="STOP"?PhoneCommand::Stop:
@@ -92,6 +98,7 @@ void PhoneLink::begin(){
   clockQueue=xQueueCreate(1,sizeof(PhoneClock));
   guard=xSemaphoreCreateMutex();commands=xQueueCreate(8,sizeof(PhoneCommand));
   NimBLEDevice::init(DEVICE_NAME);
+  notice::init();
   pin=100000+esp_random()%900000;
   NimBLEDevice::setSecurityAuth(true,true,true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);

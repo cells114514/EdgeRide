@@ -5,10 +5,16 @@
 
 static LGFX_Sprite canvas(&lcd);
 static Preview* preview;
-static bool demo,screenOK,cellEnabled,soundEnabled,recoverable,asleep;
+#if EDGE_ENGINEERING
+static bool demo;
+#else
+static constexpr bool demo=false;
+#endif
+static bool screenOK,recoverable,asleep;
 static RideCheckpoint pending;
 static Backlight light;
 static uint32_t activity,cellMv;
+static bool cellValid(){return cellMv>=3000 && cellMv<=4350;}
 static String files[4],lastResult;
 static int fileCount,historyOffset;
 enum Page {SPEED,STATS,MAP,FIX,HISTORY,DEVICE,LINK,PAGES};
@@ -44,6 +50,7 @@ static void refreshHistory() {
     if(i>=0 && i<4) files[i]=n+"   "+String((f.size()+1023)/1024)+" KB";
   }
 }
+#include "ui/NoticePopup.h"
 #include "nav/RoadView.h"
 static void mapPage() {
   if(!demo && city::file && g_course.loaded()){city::draw();return;}
@@ -131,6 +138,7 @@ static void mapPage() {
   canvas.fillRoundRect(12,222,max(6,int(2.94*g_course.progressPct())),6,3,MINT);
 }
 static void dashboard() {
+  turnPriority=popupShown=false;
   if(!screenOK || testing || asleep)return;
   canvas.fillScreen(BG);
   const auto& s=demo?preview->stats.state():ride.state();
@@ -159,8 +167,8 @@ static void dashboard() {
     snprintf(wall,sizeof wall,"%02u:%02u",minutes/60,minutes%60);
   }
   segment::draw(231,16,wall,20,60);
-  String bat=cellEnabled && cellMv>=3000 && cellMv<=4350?String(curvePct(cellMv))+"%":"USB";
-  label(307,16,bat,cellEnabled && cellMv<3500?GOLD:MUTED,2);
+  String bat=cellValid()?String(curvePct(cellMv))+"%":"--";
+  label(307,16,bat,cellValid() && cellMv<3500?GOLD:MUTED,2);
   if(page==SPEED){
     String speed=String(s.speed*3.6,1);
     segment::draw(137,90,speed,101,251);
@@ -201,14 +209,19 @@ static void dashboard() {
     label(12,48,recorder.mounted()?String(fileCount)+" FIT":"未插卡",MUTED);
     if(!fileCount)label(160,122,"暂无骑行记录",WHITE,1);
     for(int i=0;i<4;i++)label(12,80+32*i,files[i]);
-    label(12,222,recoverable?"u  恢复未完成骑行":"h  下一组",MINT);
+    label(12,222,recoverable?"长按恢复未完成骑行":"长按查看下一组",MINT);
   }else if(page==DEVICE){
     label(12,51,info.paired?String(info.addr):"CSC  扫描中",MINT);
     label(12,84,"轮周长");segment::value(175,84,String(g_settings.wheelMm),"mm",21,148,MINT);
     label(12,117,"亮度");segment::value(175,117,String(light.pct),"%",21,148,MINT);
-    label(12,150,String("提示音    ")+(soundEnabled?"开":"关"));
-    if(cellEnabled){label(12,183,"电压");segment::value(175,183,String(cellMv),"mV",21,148,MINT);}else label(12,183,"电池        未启用");
-    label(12,218,"b 亮度    a 声音    x 解绑",MUTED);
+    label(12,150,"提示音    关");
+    if(cellValid()){
+      label(12,183,"电池");
+      segment::value(175,183,String(cellMv),"mV",21,125,MINT);
+      label(307,183,"充电未知",MUTED,2);
+    }else label(12,183,"电池电压无效",MUTED);
+    label(12,218,"长按调节亮度",MUTED);
+    label(308,218,EDGE_ENGINEERING?"工程版":"v1.0 (18)",MINT,2);
   }else{
     if(g_portal.running()){
       label(160,61,"EdgeESP",MINT,1,&fonts::FreeSansBold12pt7b);
@@ -217,9 +230,10 @@ static void dashboard() {
       label(160,210,"校时  /  FIT + GPX",MUTED,1);
     }else{
       label(160,89,"Wi-Fi 已关闭",WHITE,1);
-      label(160,135,"空闲时长按或发送 f",MINT,1);
+      label(160,135,"空闲时长按开启",MINT,1);
       label(160,178,time(nullptr)>1700000000?"已校时":"时钟未同步",MUTED,1);
     }
   }
+  if(phoneReady)popup(wall);
   canvas.pushSprite(0,0);
 }

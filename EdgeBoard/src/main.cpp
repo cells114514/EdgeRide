@@ -1,4 +1,6 @@
-#include <Wire.h>
+#ifndef EDGE_ENGINEERING
+#define EDGE_ENGINEERING 1
+#endif
 #include <driver/i2s.h>
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
@@ -79,7 +81,6 @@ static void applyLight(Backlight next,uint32_t now){
   if(light.packed()!=next.packed() && saveLight)xQueueOverwrite(saveLight,&next);
   light=next;
 }
-#include "BoardAudio.h"
 #include <new>
 static GpsFix liveFix(){
   auto f=phoneFix.valid?phoneFix:gps.fix();
@@ -88,6 +89,7 @@ static GpsFix liveFix(){
   return f;
 }
 
+#if EDGE_ENGINEERING
 // Use a local parser, never feed synthetic fixes into the GATT server or a ride.
 static void benchPhone() {
   PhoneGps local;
@@ -178,6 +180,7 @@ static void checkScreen() {
   Serial.println("TOP ^ / RED GREEN BLUE / 6s");
 }
 
+#endif
 static void toggleRide() {
   if (testing || demo || g_portal.running()) return;
   if (ride.state().recording) {
@@ -197,12 +200,27 @@ static void toggleRide() {
     Serial.println(recorder.startRide(ride.state()) ? "FIT started" : "RAM only");
     lastUpdate = millis();
   }
-  if(soundEnabled)chirp();
 }
+
+struct PageButton {
+  bool raw=false, pressed=false;
+  uint32_t changed=0, started=0;
+
+  // Return the held duration once on release, or zero without an event.
+  uint32_t poll(int pin, uint32_t now) {
+    bool down = !digitalRead(pin);
+    if (raw != down) { raw=down; changed=now; }
+    if (pressed==raw || now-changed<40) return 0;
+    pressed=raw;
+    if (pressed) { started=now; return 0; }
+    return now-started;
+  }
+};
 
 void setup() {
   Serial.begin(115200);
-  pinMode(21,INPUT_PULLUP);
+  pinMode(BTN_NEXT_PIN,INPUT_PULLUP);
+  pinMode(BTN_PREV_PIN,INPUT_PULLUP);
   pinMode(LCD_RST,OUTPUT);
   digitalWrite(LCD_RST,HIGH);
   delay(5);
@@ -233,8 +251,10 @@ void setup() {
   screenOK=canvas.createSprite(320,240)!=nullptr;
   canvas.setTextWrap(false);
   if(!screenOK) line(8,60,2,"PSRAM error");
+#if EDGE_ENGINEERING
   void* mem=ps_malloc(sizeof(Preview));
   if(mem)preview=new(mem) Preview();
+#endif
   dashboard();
   g_portal.begin(&ride);
   g_phone.begin();
@@ -261,11 +281,24 @@ void loop() {
   gps.update();
 #endif
   uint32_t now = millis();
-  static bool raw, pressed;
-  static uint32_t changed;
-  bool down = !digitalRead(21);
-  if (raw != down) { raw = down; changed = now; }
-  static uint32_t startPress;
+  static PageButton nextButton, prevButton;
+  uint32_t nextHeld=nextButton.poll(BTN_NEXT_PIN,now);
+  uint32_t prevHeld=prevButton.poll(BTN_PREV_PIN,now);
+  // Consume the whole wake gesture, including overlapping button presses.
+  static bool waking=false;
+  if(nextButton.pressed || prevButton.pressed){
+    if(asleep){
+      waking=true;
+      asleep=false;
+      ledcWrite(0,light.duty());
+    }
+    activity=now;
+  }
+  if(waking){
+    nextHeld=prevHeld=0;
+    if(!nextButton.pressed && !prevButton.pressed &&
+       !nextButton.raw && !prevButton.raw) waking=false;
+  }
   int cmd=Serial.read();
   g_portal.handle();
   PhoneClock clockPacket;
@@ -288,7 +321,9 @@ void loop() {
   if(action==PhoneCommand::Speed)cmd='0';
   if(action==PhoneCommand::Fix)cmd='3';
   if(action==PhoneCommand::Recall)cmd='Y';
+#if EDGE_ENGINEERING
   if(action==PhoneCommand::Play)cmd='P';
+#endif
   if(action==PhoneCommand::Overview)cmd='O';
   if(action==PhoneCommand::Follow)cmd='F';
   if(action==PhoneCommand::North)cmd='N';
@@ -298,21 +333,28 @@ void loop() {
   if(action==PhoneCommand::Wide)cmd='W';
   if(action==PhoneCommand::Stats)cmd='1';
   if(action==PhoneCommand::History)cmd='4';
+  if(action==PhoneCommand::DevicePage)cmd='5';
+  if(action==PhoneCommand::LinkPage)cmd='6';
   if(action==PhoneCommand::Pause && ride.state().status==RideStatus::Running)cmd='p';
   if(action==PhoneCommand::Resume && ride.state().status==RideStatus::Paused)cmd='p';
   if(action==PhoneCommand::Track)cmd='2';
-  if (pressed!=raw && now-changed>=40) {
-    pressed=raw;
-    if(pressed)startPress=now;
-    else if(asleep)cmd=' ';
-    else if(now-startPress<700)cmd='n';
+  if (nextHeld || prevHeld) {
+    uint32_t held=nextHeld ? nextHeld : prevHeld;
+    if(asleep)cmd=' ';
+    else if(held<700 && popupShown){notice::dismiss();popupShown=false;}
+    else if(!nextHeld)cmd=held<700?'<':'b';
+    else if(held<700)cmd='n';
     else if(demo)cmd='m';
-    else if(ride.state().recording)cmd=now-startPress>2000?'s':'p';
+    else if(ride.state().recording)cmd=held>2000?'s':'p';
     else if(page==LINK)cmd='f';
     else if(page==DEVICE)cmd='b';
     else if(page==HISTORY)cmd=recoverable?'u':'h';
     else if(page==MAP && city::file)cmd=city::overview?'F':'O';
+#if EDGE_ENGINEERING
     else if(page==MAP || page==FIX)cmd='m';
+#else
+    else if(page==MAP || page==FIX)cmd='0';
+#endif
     else cmd='s';
   }
   if(cmd>=0){activity=now;asleep=false;ledcWrite(0,light.duty());}
@@ -335,8 +377,14 @@ void loop() {
     }
     cmd = -1;
   }
+  if(cmd=='V')Serial.println(EDGE_ENGINEERING ? "Engineering" : "EdgeESP 1.0 (18)");
   if (cmd == 'w' && !demo) { digits = 0; mm = 0; }
-  if(cmd=='?') Serial.println("0 speed 1 stats 2 route 3 GPS 4 history 5 device 6 WiFi; n next g slideshow m demo s ride p pause l lap u recover h files b brightness a audio v battery x unbind f AP j GPS-test k FIT-test t LCD+CSC r flip i info w2100");
+#if EDGE_ENGINEERING
+  if(cmd=='?') Serial.println("0 speed 1 stats 2 route 3 GPS 4 history 5 device 6 WiFi; n next < previous g slideshow m demo s ride p pause l lap u recover h files b brightness v battery x unbind f AP j GPS-test k FIT-test t LCD+CSC r flip i info w2100");
+#endif
+#if !EDGE_ENGINEERING
+  if(cmd=='?')Serial.println("EdgeESP 1.0 (18) | 0-6 pages, n next, < previous, s ride, p pause, l lap, u recover, h history, b light, v battery, x unbind, f WiFi, w2100 wheel, i status");
+#endif
   bool active=ride.state().recording;
   static bool cycle=false;
   bool idle=!active && !testing && !demo && !g_portal.running();
@@ -350,6 +398,7 @@ void loop() {
       g_sensors.info(SLOT_CSC).connected, recorder.mounted(),recorder.active(),
       ride.state().distance,ride.state().speed*3.6,millis(),page,demo,cycle,ESP.getFreeHeap(),
       ESP.getFreePsram(),g_phone.connected(),phoneFix.valid,wheelSource,fileCount,recoverable,g_phone.routeStamp,g_portal.running(),clockFromPhone,clockOffset,light.pct,light.automatic,ledcRead(0),(unsigned long)time(nullptr));
+  if(cmd=='i' || cmd=='v') Serial.printf("BAT mV=%u pct=%d charging=unknown\n",unsigned(cellMv),cellValid()?int(curvePct(cellMv)):-1);
   uint8_t* incoming=nullptr;
   if(g_phone.takeRoute(incoming)){
     if(demo || testing || g_portal.running())free(incoming);
@@ -365,11 +414,13 @@ void loop() {
   if(cmd=='O'||cmd=='F')city::overview=cmd=='O';
   if(cmd=='N'||cmd=='H')city::northUp=cmd=='N';
   if(cmd=='A'||cmd=='C'||cmd=='W')city::zoom=cmd=='A'?0:cmd=='C'?1:2;
+#if EDGE_ENGINEERING
   if(cmd=='s' && city::sampleOnly)city::stop();
   if(idle && (cmd=='J'||cmd=='P') && !city::out && city::sample()){
     city::playing=cmd=='P';
     g_phone.routeStamp=0;cmd='2';
   }
+#endif
   if(idle && cmd=='Q' && city::file){
     city::stop();g_phone.routeStamp=0;
   }
@@ -378,12 +429,13 @@ void loop() {
     cmd='2';
   }
   if(idle)city::saveChunk();
+#if EDGE_ENGINEERING
   static uint32_t nextPage;
   if(cmd=='g' && (idle||demo)) {
     cycle=!cycle;
     if(!demo)cmd='m';
     page=MAP;nextPage=now+9000;
-  }else if(cmd=='n'||cmd=='m'||(cmd>='0'&&cmd<='6'))cycle=false;
+  }else if(cmd=='n'||cmd=='<'||cmd=='m'||(cmd>='0'&&cmd<='6'))cycle=false;
   if(cmd=='m' && (idle||demo)){
     if(city::file){city::stop();g_phone.routeStamp=0;}
     if(demo){demo=false;g_course.clear();page=SPEED;}
@@ -393,20 +445,25 @@ void loop() {
   if(cycle && demo && int32_t(now-nextPage)>=0){
     page=(page+1)%4; nextPage=now+(page==MAP?9000:5000);
   }
-  if(cmd=='n')page=(page+1)%(demo?4:int(PAGES));
+#endif
+  if(cmd=='n' || cmd=='<'){
+    const int count=demo?4:int(PAGES);
+    page=(page+(cmd=='n'?1:count-1))%count;
+  }
   if(cmd>='0' && cmd<='6' && (!demo||cmd<='3'))page=cmd-'0';
   if(cmd=='b'){
     uint8_t pct=light.pct<25?25:light.pct<50?50:light.pct<100?100:10;
     applyLight({pct,light.automatic},now);
   }
 
-  if(cmd=='v' && idle){cellEnabled=!cellEnabled;page=DEVICE;}
-  if(cmd=='a' && idle){soundEnabled=!soundEnabled && chirp();page=DEVICE;}
+  if(cmd=='v' && idle){page=DEVICE;}
   if(cmd=='x' && idle){g_sensors.unbindWheel();page=DEVICE;}
   if(cmd=='f' && (idle||g_portal.running())){g_portal.toggle();page=LINK;}
   if(cmd=='h' && idle){historyOffset=historyOffset+4<fileCount?historyOffset+4:0;refreshHistory();page=HISTORY;}
+#if EDGE_ENGINEERING
   if(cmd=='j' && idle)benchPhone();
   if(cmd=='k' && idle && millis()>=1200)benchFit();
+#endif
   if(cmd=='u' && idle && recoverable && recorder.resumeRide(pending)){
     ride.restore(pending.state,pending.profile);g_phone.cut();
     g_sensors.resetWheel();page=STATS;recoverable=false;lastResult="已恢复  p 继续";
@@ -417,6 +474,7 @@ void loop() {
     else ride.pause();
   }
   if(cmd=='l' && ride.state().status==RideStatus::Running)ride.lap();
+#if EDGE_ENGINEERING
   if(cmd=='z' && idle)activity=millis()-301000;
   if(cmd=='!' && !testing && !active && !g_portal.running() && screenOK){
     dashboard();
@@ -424,6 +482,8 @@ void loop() {
     Serial.write((const uint8_t*)canvas.getBuffer(),320*240*2);
     Serial.println("END565");
   }
+#endif
+#if EDGE_ENGINEERING
   if (cmd == 't' || cmd == 'r') {
     if (ride.state().recording) Serial.println("BUSY: stop ride first");
     else {
@@ -438,6 +498,7 @@ void loop() {
     testing = false;
     lcd.fillScreen(0);
   }
+#endif
   now = millis();
   if (now-lastUpdate >= 200 || ((cmd=='s') && now!=lastUpdate)) {
     auto w = g_sensors.takeWheel(wheelSource);
@@ -463,10 +524,11 @@ void loop() {
     if (ride.takeLapEvent(lap) && recorder.active()) recorder.markLap(lap);
     recorder.tick(ride.state());
     if(demo)preview->tick(now);
-    if(cellEnabled){
+    { // GPIO9: 200k/200k divider. TP4054 CHRG is not routed to the MCU.
       uint32_t sum=0;
       for(int i=0;i<8;i++)sum+=analogReadMilliVolts(9);
-      cellMv=sum/4;
+      const uint32_t sample=(sum+2)/4;
+      cellMv=cellValid() && sample>=3000 && sample<=4350 ? (3*cellMv+sample+2)/4 : sample;
     }
     if(demo || active || w.speed>0 || g_portal.running() || testing)activity=now;
     uint32_t silence=now-activity;

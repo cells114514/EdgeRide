@@ -17,7 +17,8 @@ struct Dashboard: View {
     private var hasFix:Bool {link.flags & 4 != 0}
     private var csc:Bool {link.flags & 8 != 0}
     private let timer=Timer.publish(every:1.5,on:.main,in:.common).autoconnect()
-    private let pages=["骑行","统计","导航","定位","历史","设备","无线传输"]
+    private let pages=["骑行","统计","导航","定位","历史","设备设置","无线传输"]
+    private let pageCommands=["SPEED","STATS","TRACK","FIX","HISTORY","DEVICE","LINK"]
     private var ride:some View {
         NavigationStack {
             ScrollView {
@@ -100,9 +101,9 @@ struct Dashboard: View {
                             LabeledContent("当前页面",value:pages.indices.contains(link.metric(4)) ? pages[link.metric(4)]:"—")
                         }
                         LazyVGrid(columns:[GridItem(.adaptive(minimum:90))]){
-                            ForEach([0,1,2,3,4],id:\.self){i in
-                                Button(pages[i]){link.command(["SPEED","STATS","TRACK","FIX","HISTORY"][i])}
-                                    .disabled(!link.enhanced && (i==1 || i==4))
+                            ForEach(pages.indices,id:\.self){i in
+                                Button(pages[i]){link.command(pageCommands[i])}
+                                    .disabled(!link.enhanced && (i==1 || i>=4))
                             }
                         }.buttonStyle(.bordered)
                         if link.hasLight {DisplayControls(link:link)}
